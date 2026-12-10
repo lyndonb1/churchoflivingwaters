@@ -289,20 +289,25 @@
               <i data-lucide="send" class="h-5 w-5 text-sky-300"></i>
               <h3 class="text-xl font-semibold tracking-tight text-white">Contact & Prayer</h3>
             </div>
-            <form class="mt-4 grid gap-4">
+            <p id="contact-sent" hidden class="mt-4 rounded-md border border-sky-300/40 bg-sky-400/10 px-3 py-2 text-sm text-sky-100">Thank you. Your message has been sent.</p>
+            <form action="https://api.web3forms.com/submit" method="POST" class="mt-4 grid gap-4">
+              <input type="hidden" name="access_key" value="8c8b7132-8e3c-432f-b803-f9c00afd4ea6" />
+              <input type="hidden" name="subject" value="Prayer or contact request from the website" />
+              <input type="hidden" name="redirect" value="https://njcogchurch.org/?contact=sent#contact" />
+              <input type="checkbox" name="botcheck" class="hidden" style="display: none" tabindex="-1" autocomplete="off" />
               <div class="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label class="block text-xs text-slate-300">Full name</label>
-                  <input type="text" placeholder="Your name" class="mt-1 w-full rounded-md border border-white/15 bg-slate-900/40 px-3 py-2 text-sm text-white placeholder:text-slate-400 focus:border-sky-300/60 focus:outline-none focus:ring-2 focus:ring-sky-400/40" />
+                  <label for="contact-name" class="block text-xs text-slate-300">Full name</label>
+                  <input id="contact-name" type="text" name="name" required placeholder="Your name" class="mt-1 w-full rounded-md border border-white/15 bg-slate-900/40 px-3 py-2 text-sm text-white placeholder:text-slate-400 focus:border-sky-300/60 focus:outline-none focus:ring-2 focus:ring-sky-400/40" />
                 </div>
                 <div>
-                  <label class="block text-xs text-slate-300">Email</label>
-                  <input type="email" placeholder="you@example.com" class="mt-1 w-full rounded-md border border-white/15 bg-slate-900/40 px-3 py-2 text-sm text-white placeholder:text-slate-400 focus:border-sky-300/60 focus:outline-none focus:ring-2 focus:ring-sky-400/40" />
+                  <label for="contact-email" class="block text-xs text-slate-300">Email</label>
+                  <input id="contact-email" type="email" name="email" required placeholder="you@example.com" class="mt-1 w-full rounded-md border border-white/15 bg-slate-900/40 px-3 py-2 text-sm text-white placeholder:text-slate-400 focus:border-sky-300/60 focus:outline-none focus:ring-2 focus:ring-sky-400/40" />
                 </div>
               </div>
               <div>
-                <label class="block text-xs text-slate-300">Message</label>
-                <textarea rows="4" placeholder="How can we pray for you?" class="mt-1 w-full rounded-md border border-white/15 bg-slate-900/40 px-3 py-2 text-sm text-white placeholder:text-slate-400 focus:border-sky-300/60 focus:outline-none focus:ring-2 focus:ring-sky-400/40"></textarea>
+                <label for="contact-message" class="block text-xs text-slate-300">Message</label>
+                <textarea id="contact-message" name="message" required rows="4" placeholder="How can we pray for you?" class="mt-1 w-full rounded-md border border-white/15 bg-slate-900/40 px-3 py-2 text-sm text-white placeholder:text-slate-400 focus:border-sky-300/60 focus:outline-none focus:ring-2 focus:ring-sky-400/40"></textarea>
               </div>
               <button type="submit" class="inline-flex items-center gap-2 rounded-md bg-sky-400/90 px-4 py-2 text-sm font-medium text-slate-900 ring-1 ring-inset ring-sky-300/60 transition hover:bg-sky-300 hover:ring-sky-200">
                 <i data-lucide="send-horizontal" class="h-4 w-4"></i>
@@ -367,6 +372,13 @@
         const y = new Date().getFullYear();
         const el = document.getElementById('year');
         if (el) el.textContent = y;
+      })();
+      (function() {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('contact') === 'sent') {
+          const note = document.getElementById('contact-sent');
+          if (note) note.hidden = false;
+        }
       })();
     </script>
   </body>
