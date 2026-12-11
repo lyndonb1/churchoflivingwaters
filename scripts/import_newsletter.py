@@ -2,6 +2,7 @@
 import os
 import re
 import ssl
+import sys
 import json
 import html
 import hashlib
@@ -24,8 +25,6 @@ from urllib.parse import urlsplit
 IMAP_HOST = os.environ.get(
     "NEWSLETTER_IMAP_HOST", "imap.purelymail.com"
 )
-IMAP_USER = os.environ["NEWSLETTER_IMAP_USER"]
-IMAP_PASSWORD = os.environ["NEWSLETTER_IMAP_PASSWORD"]
 IMAP_PORT = 993
 
 AUTHORIZED_SENDERS = {
@@ -99,13 +98,8 @@ class NewsletterHTML(HTMLParser):
         safe_attrs = []
 
         if tag == "a":
-            href = attrs.get("href") or ""
-            try:
-                scheme = urlsplit(href).scheme.lower()
-            except ValueError:
-                scheme = ""
-
-            if scheme in {"https", "http", "mailto"}:
+            href = safe_url(attrs.get("href") or "", {"https", "http", "mailto"})
+            if href:
                 safe_attrs.append(
                     'href="' + html.escape(href, quote=True) + '"'
                 )
@@ -119,8 +113,10 @@ class NewsletterHTML(HTMLParser):
             if src.lower().startswith("cid:"):
                 cid = src[4:].strip("<>")
                 src = self.images.get(cid, "")
+                if not safe_url(src, {"https"}) and not src.startswith("media/"):
+                    src = ""
             else:
-                src = ""
+                src = safe_url(src, {"https"})
 
             if not src:
                 return
@@ -165,6 +161,18 @@ class NewsletterHTML(HTMLParser):
 # ==========================================
 # Newsletter utility functions
 # ==========================================
+
+def safe_url(url, schemes):
+    if not url or any(ord(char) < 32 or char in '"\'<>\\' for char in url):
+        return ""
+    try:
+        scheme = urlsplit(url).scheme.lower()
+    except ValueError:
+        return ""
+    if scheme not in schemes:
+        return ""
+    return url
+
 
 def slugify(value):
     value = unicodedata.normalize("NFKD", value)
@@ -218,6 +226,93 @@ def read_metadata(path):
             metadata[key] = value.strip("'\"")
 
     return metadata
+
+
+def trusted_authentication_result(message):
+    """Return Purelymail's own Authentication-Results value.
+
+    Only the topmost header is eligible. A sender can add a later
+    header, including one that pretends to be from Purelymail, but
+    Purelymail prepends the result it actually produced. Headers from
+    any other service, and ARC results, are ignored.
+    """
+    results = message.get_all("Authentication-Results") or []
+    if not results:
+        return None
+    payload = str(results[0]).strip()
+    authserv = payload.split(";", 1)[0].strip().lower()
+    authserv = re.sub(r"\s+\d+$", "", authserv)
+    if not re.search(r"(^|\.)purelymail\.com$", authserv):
+        return None
+    return payload
+
+
+def authentication_aligns(payload, domain):
+    if re.search(r"\bdmarc=fail\b", payload, re.IGNORECASE):
+        return False, "DMARC failed"
+
+    for statement in payload.split(";")[1:]:
+        method = re.search(
+            r"\b(dmarc|dkim|spf)=pass\b", statement, re.IGNORECASE
+        )
+        if not method:
+            continue
+        name = method.group(1).lower()
+        if name == "dmarc":
+            header_from = re.search(
+                r"header\.from=([^\s;]+)", statement, re.IGNORECASE
+            )
+            if header_from and header_from.group(1).lower() != domain:
+                return False, "authenticated domain does not match From"
+            return True, "authenticated"
+        if name == "dkim":
+            signed = re.search(
+                r"header\.d=([^\s;]+)", statement, re.IGNORECASE
+            )
+            if signed and signed.group(1).lower() == domain:
+                return True, "authenticated"
+        if name == "spf":
+            mail_from = re.search(
+                r"smtp\.mailfrom=?<?([^>\s;]+)", statement, re.IGNORECASE
+            )
+            if mail_from and mail_from.group(1).lower().rsplit("@", 1)[-1] == domain:
+                return True, "authenticated"
+    return False, "authenticated domain does not match From"
+
+
+def sender_check(message):
+    """Return (allowed, sender, reason).
+
+    The From address must be authorized, and Purelymail's own
+    Authentication-Results header must show SPF, DKIM, or DMARC
+    passing for that same domain.
+    """
+    sender = parseaddr(str(message.get("From", "")))[1].lower()
+    if sender not in AUTHORIZED_SENDERS:
+        return False, sender, "unauthorized sender"
+
+    payload = trusted_authentication_result(message)
+    if payload is None:
+        results = message.get_all("Authentication-Results") or []
+        reason = (
+            "missing Authentication-Results"
+            if not results
+            else "untrusted Authentication-Results"
+        )
+        return False, sender, reason
+
+    aligned, reason = authentication_aligns(payload, sender.split("@", 1)[-1])
+    return aligned, sender, reason
+
+
+def should_mark_seen(filename, message_id, committed_files, committed_ids):
+    """A message is marked read only after its file was already on main.
+
+    The snapshot is taken before this run writes anything, so a file
+    saved during the current run cannot be marked read before the
+    workflow pushes it.
+    """
+    return filename in committed_files or message_id in committed_ids
 
 
 def existing_message_ids():
@@ -362,13 +457,42 @@ def rebuild_index():
 # Connect to Purelymail and import
 # ==========================================
 
+def mark_seen(mailbox, uid):
+    status, _ = mailbox.uid("store", uid, "+FLAGS", r"(\Seen)")
+    if status != "OK":
+        raise RuntimeError("Could not mark email as seen")
+
+
+def unique_destination(date, title, message_id):
+    filename = f"{date}-{slugify(title)}.md"
+    destination = NEWSLETTERS / filename
+    if not destination.exists():
+        return filename, destination
+
+    existing = read_metadata(destination).get("message_id")
+    if existing in {None, "", message_id}:
+        return filename, destination
+
+    suffix = hashlib.sha256(message_id.encode()).hexdigest()[:8]
+    filename = f"{date}-{slugify(title)}-{suffix}.md"
+    return filename, NEWSLETTERS / filename
+
+
 def main():
     print("Starting newsletter import.")
 
-    known_ids = existing_message_ids()
+    imap_user = os.environ.get("NEWSLETTER_IMAP_USER")
+    imap_password = os.environ.get("NEWSLETTER_IMAP_PASSWORD")
+    if not imap_user or not imap_password:
+        raise SystemExit(
+            "NEWSLETTER_IMAP_USER and NEWSLETTER_IMAP_PASSWORD are required"
+        )
+
+    committed_ids = existing_message_ids()
     committed_files = {
         path.name for path in NEWSLETTERS.glob("*.md")
     }
+    known_ids = set(committed_ids)
 
     imported = 0
     skipped = 0
@@ -382,7 +506,10 @@ def main():
         timeout=60,
     ) as mailbox:
 
-        mailbox.login(IMAP_USER, IMAP_PASSWORD)
+        try:
+            mailbox.login(imap_user, imap_password)
+        except imaplib.IMAP4.error:
+            raise RuntimeError("Purelymail rejected the mailbox login") from None
 
         status, _ = mailbox.select("INBOX")
 
@@ -425,12 +552,9 @@ def main():
                 raw, policy=policy.default
             )
 
-            sender = parseaddr(
-                str(message.get("From", ""))
-            )[1].lower()
-
-            if sender not in AUTHORIZED_SENDERS:
-                print("Skipped unauthorized sender.")
+            allowed, sender, reason = sender_check(message)
+            if not allowed:
+                print(f"Skipped {sender or 'unknown sender'}: {reason}.")
                 skipped += 1
                 continue
 
@@ -439,26 +563,20 @@ def main():
                 message.get("Subject") or "Church Newsletter"
             )
             date = get_issue_date(message)
-
-            filename = f"{date}-{slugify(title)}.md"
-            destination = NEWSLETTERS / filename
+            filename, destination = unique_destination(
+                date, title, message_id
+            )
 
             if message_id in known_ids or destination.exists():
 
                 # Only acknowledge issues that were already
                 # present when this workflow checked out main.
-                if (
-                    filename in committed_files
-                    or message_id in existing_committed_ids
+                # A message saved during this run stays unread
+                # until a later run sees the committed file.
+                if should_mark_seen(
+                    filename, message_id, committed_files, committed_ids
                 ):
-                    status, _ = mailbox.uid(
-                        "store", uid, "+FLAGS", r"(\Seen)"
-                    )
-
-                    if status != "OK":
-                        raise RuntimeError(
-                            "Could not mark email as seen"
-                        )
+                    mark_seen(mailbox, uid)
 
                 print("Skipped existing newsletter.")
                 skipped += 1
@@ -484,5 +602,7 @@ def main():
 
 
 if __name__ == "__main__":
-    existing_committed_ids = existing_message_ids()
-    main()
+    if len(sys.argv) > 1 and sys.argv[1] == "--rebuild-index":
+        rebuild_index()
+    else:
+        main()

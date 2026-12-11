@@ -69,6 +69,13 @@
     <section id="newsletter" class="relative pt-12 pb-16">
       <div class="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8">
         <div class="rounded-2xl border border-white/10 bg-slate-900/50 p-6 backdrop-blur md:p-10">
+          <div id="newsletter-archive" class="mb-8">
+            <h2 class="text-2xl font-semibold text-white">Newsletters</h2>
+            <p id="newsletter-status" class="mt-2 text-sm text-slate-300"></p>
+            <ul id="newsletter-list" class="mt-4 grid gap-3"></ul>
+          </div>
+          <article id="newsletter-imported" hidden class="newsletter-body"></article>
+          <div id="newsletter-preserved">
           <div class="text-center mb-8">
             <h1 class="text-3xl font-bold tracking-tight text-white mb-2">NEW JERUSALEM CITY OF GOD</h1>
             <h2 class="text-xl font-semibold text-slate-300 mb-6">Church Without Walls</h2>
@@ -220,6 +227,7 @@
               </div>
             </div>
           </div>
+          </div>
         </div>
       </div>
     </section>
@@ -244,6 +252,13 @@
     </footer>
 
     <!-- Scripts: icons init -->
+    <style>
+      .newsletter-body { overflow-wrap: anywhere; }
+      .newsletter-body img { max-width: 100%; height: auto; }
+      .newsletter-body a { color: rgb(125 211 252); text-decoration: underline; }
+      .newsletter-body p, .newsletter-body li { margin-top: 0.75rem; line-height: 1.7; }
+      .newsletter-body h1, .newsletter-body h2, .newsletter-body h3 { margin-top: 1.25rem; font-weight: 700; }
+    </style>
     <script src="https://unpkg.com/lucide@0.462.0/dist/umd/lucide.min.js"></script>
     <script>
       if (window.lucide) {
@@ -253,6 +268,88 @@
         const y = new Date().getFullYear();
         const el = document.getElementById('year');
         if (el) el.textContent = y;
+      })();
+      (function() {
+        const preservedFile = '2025-12-14-new-jerusalem-city-church-of-god-news.md';
+        const list = document.getElementById('newsletter-list');
+        const status = document.getElementById('newsletter-status');
+        const preserved = document.getElementById('newsletter-preserved');
+        const imported = document.getElementById('newsletter-imported');
+
+        function issueName(value) {
+          return /^[a-z0-9]+(?:-[a-z0-9]+)*\.md$/.test(value || '') ? value : '';
+        }
+
+        function showPreserved() {
+          preserved.hidden = false;
+          imported.hidden = true;
+          imported.replaceChildren();
+        }
+
+        function parseIssue(text) {
+          if (!text.startsWith('---\n')) return {};
+          const end = text.indexOf('\n---', 3);
+          if (end === -1) return {};
+          const meta = {};
+          text.slice(4, end).split('\n').forEach(function(line) {
+            const idx = line.indexOf(':');
+            if (idx === -1) return;
+            const key = line.slice(0, idx).trim();
+            const raw = line.slice(idx + 1).trim();
+            try { meta[key] = JSON.parse(raw); }
+            catch (error) { meta[key] = raw.replace(/^['"]|['"]$/g, ''); }
+          });
+          return meta;
+        }
+
+        function showImported(filename, body) {
+          preserved.hidden = true;
+          imported.hidden = false;
+          imported.innerHTML = body || '';
+        }
+
+        fetch('newsletters/index.json')
+          .then(function(response) {
+            if (!response.ok) throw new Error('index');
+            return response.json();
+          })
+          .then(function(issues) {
+            if (!Array.isArray(issues) || !issues.length) {
+              status.textContent = 'No newsletters have been published yet.';
+              showPreserved();
+              return;
+            }
+            const requested = issueName(new URLSearchParams(window.location.search).get('issue'));
+            const selected = requested || issueName(issues[0].filename) || preservedFile;
+            issues.forEach(function(issue) {
+              const filename = issueName(issue.filename);
+              if (!filename) return;
+              const item = document.createElement('li');
+              const link = document.createElement('a');
+              link.href = 'newsletter.html?issue=' + encodeURIComponent(filename);
+              link.className = 'block rounded-lg border border-white/10 bg-slate-900/40 px-4 py-3 text-sm text-slate-100 hover:border-white/25';
+              if (filename === selected) link.setAttribute('aria-current', 'page');
+              link.textContent = (issue.date ? issue.date + ' — ' : '') + (issue.title || 'Newsletter');
+              item.appendChild(link);
+              list.appendChild(item);
+            });
+            if (selected === preservedFile) {
+              showPreserved();
+              return;
+            }
+            return fetch('newsletters/' + selected)
+              .then(function(response) {
+                if (!response.ok) throw new Error('issue');
+                return response.text();
+              })
+              .then(function(text) {
+                showImported(selected, parseIssue(text).body || '');
+              });
+          })
+          .catch(function() {
+            status.textContent = 'The newsletter list could not be loaded. The December 14, 2025 issue is shown below.';
+            showPreserved();
+          });
       })();
     </script>
   </body>
