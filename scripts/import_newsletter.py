@@ -182,12 +182,126 @@ def slugify(value):
     return value.strip("-")[:80] or "newsletter"
 
 
-def get_issue_date(message):
+MONTH_NUMBERS = {
+    "january": 1, "jan": 1,
+    "february": 2, "feb": 2,
+    "march": 3, "mar": 3,
+    "april": 4, "apr": 4,
+    "may": 5,
+    "june": 6, "jun": 6,
+    "july": 7, "jul": 7,
+    "august": 8, "aug": 8,
+    "september": 9, "sept": 9, "sep": 9,
+    "october": 10, "oct": 10,
+    "november": 11, "nov": 11,
+    "december": 12, "dec": 12,
+}
+
+_MONTH_PATTERN = "|".join(sorted(MONTH_NUMBERS, key=len, reverse=True))
+_WEEKDAY_PATTERN = (
+    r"(?:Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|"
+    r"Sun|Mon|Tues|Tue|Wed|Thurs|Thur|Thu|Fri|Sat)"
+)
+_PREFIX_RE = re.compile(r"^(?:\s*(?:fwd?|re)\s*:\s*)+", re.IGNORECASE)
+_CORRECTION_RE = re.compile(r"^correction\s*:\s*", re.IGNORECASE)
+_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_NAMED_DATE_RE = re.compile(
+    rf"(?:{_WEEKDAY_PATTERN}\s*,?\s+)?"
+    rf"(?:"
+    rf"(?P<month>{_MONTH_PATTERN})\.?\s+"
+    rf"(?P<day>\d{{1,2}})(?:st|nd|rd|th)?"
+    rf"\s*,?\s+(?P<year>\d{{4}})"
+    rf"|"
+    rf"(?P<day2>\d{{1,2}})(?:st|nd|rd|th)?\s+"
+    rf"(?P<month2>{_MONTH_PATTERN})\.?\s*,?\s+"
+    rf"(?P<year2>\d{{4}})"
+    rf")",
+    re.IGNORECASE,
+)
+_ISO_DATE_RE = re.compile(
+    r"\b(?P<iso_year>\d{4})-(?P<iso_month>\d{2})-(?P<iso_day>\d{2})\b"
+)
+_SEPARATOR_RE = re.compile(r"\s*(?:--+|–+|—+|\|)\s*")
+
+
+def calendar_date(year, month, day):
     try:
-        date = parsedate_to_datetime(message["Date"])
-        return date.date().isoformat()
+        return datetime(int(year), int(month), int(day)).date()
     except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def is_correction(subject):
+    text = _PREFIX_RE.sub("", subject or "").strip()
+    return _CORRECTION_RE.match(text) is not None
+
+
+def prepare_subject(subject):
+    text = _PREFIX_RE.sub("", subject or "").strip()
+    text = _CORRECTION_RE.sub("", text, count=1)
+    return _URL_RE.sub(" ", text)
+
+
+def import_plan(subject, message_id, known_ids, destination):
+    """Decide what to do with one authenticated message.
+
+    A correction replaces the matching newsletter. An ordinary repeat
+    is skipped. A correction with no matching file is rejected and
+    must stay unread. A message id that was already saved is skipped
+    so the same correction is not applied twice.
+    """
+    if message_id in known_ids:
+        return "skip"
+    if is_correction(subject):
+        return "correct" if destination.exists() else "reject"
+    if destination.exists():
+        return "skip"
+    return "import"
+
+
+def find_publication_date(text):
+    """Return (date, span) for the first valid subject date."""
+    for match in _NAMED_DATE_RE.finditer(text):
+        month_name = match.group("month") or match.group("month2")
+        day = match.group("day") or match.group("day2")
+        year = match.group("year") or match.group("year2")
+        found = calendar_date(year, MONTH_NUMBERS[month_name.lower()], day)
+        if found:
+            return found, match.span()
+    for match in _ISO_DATE_RE.finditer(text):
+        found = calendar_date(
+            match.group("iso_year"),
+            match.group("iso_month"),
+            match.group("iso_day"),
+        )
+        if found:
+            return found, match.span()
+    return None, None
+
+
+def newsletter_title(subject):
+    text = prepare_subject(subject)
+    _found, span = find_publication_date(text)
+    if span:
+        text = text[:span[0]] + " " + text[span[1]:]
+    text = _SEPARATOR_RE.sub(" ", text)
+    text = re.sub(r"\s+", " ", text).strip(" \t-–—|/,")
+    return text or "Church Newsletter"
+
+
+def sent_date(message):
+    try:
+        return parsedate_to_datetime(message["Date"]).date().isoformat()
+    except (TypeError, ValueError, OverflowError, IndexError):
         return datetime.now(timezone.utc).date().isoformat()
+
+
+def get_issue_date(message):
+    subject = str(message.get("Subject") or "")
+    found, _span = find_publication_date(prepare_subject(subject))
+    if found:
+        return found.isoformat()
+    return sent_date(message)
 
 
 def get_message_id(message, raw):
@@ -215,7 +329,7 @@ def read_metadata(path):
         if not separator:
             continue
 
-        if key not in {"title", "date", "message_id"}:
+        if key not in {"title", "date", "message_id", "message_ids"}:
             continue
 
         value = value.strip()
@@ -323,6 +437,9 @@ def existing_message_ids():
 
         if metadata.get("message_id"):
             ids.add(metadata["message_id"])
+        for item in metadata.get("message_ids") or []:
+            if item:
+                ids.add(item)
 
     return ids
 
@@ -396,8 +513,19 @@ def extract_body(message, images, attachments):
 
 
 def save_newsletter(message, message_id, destination):
-    title = str(message.get("Subject") or "Church Newsletter")
+    subject = str(message.get("Subject") or "")
+    title = newsletter_title(subject)
     date = get_issue_date(message)
+    message_ids = []
+    if destination.exists():
+        existing = read_metadata(destination)
+        title = existing.get("title") or title
+        date = existing.get("date") or date
+        if existing.get("message_id"):
+            message_ids.append(existing["message_id"])
+        message_ids.extend(existing.get("message_ids") or [])
+    if message_id not in message_ids:
+        message_ids.append(message_id)
 
     images, attachments = save_images(message)
     body = extract_body(message, images, attachments)
@@ -408,6 +536,7 @@ def save_newsletter(message, message_id, destination):
         f"title: {json.dumps(title, ensure_ascii=False)}\n"
         f"date: {json.dumps(date)}\n"
         f"message_id: {json.dumps(message_id)}\n"
+        f"message_ids: {json.dumps(message_ids, ensure_ascii=False)}\n"
         f"body: {json.dumps(body, ensure_ascii=False)}\n"
         "---\n"
     )
@@ -464,17 +593,14 @@ def mark_seen(mailbox, uid):
 
 
 def unique_destination(date, title, message_id):
+    """One publication date and title identify one newsletter.
+
+    A later forward has a different message id, but it uses this same
+    file so it is not imported again. message_id is retained for callers
+    that already track exact messages.
+    """
+    del message_id
     filename = f"{date}-{slugify(title)}.md"
-    destination = NEWSLETTERS / filename
-    if not destination.exists():
-        return filename, destination
-
-    existing = read_metadata(destination).get("message_id")
-    if existing in {None, "", message_id}:
-        return filename, destination
-
-    suffix = hashlib.sha256(message_id.encode()).hexdigest()[:8]
-    filename = f"{date}-{slugify(title)}-{suffix}.md"
     return filename, NEWSLETTERS / filename
 
 
@@ -559,16 +685,25 @@ def main():
                 continue
 
             message_id = get_message_id(message, raw)
-            title = str(
-                message.get("Subject") or "Church Newsletter"
-            )
+            title = newsletter_title(str(message.get("Subject") or ""))
             date = get_issue_date(message)
             filename, destination = unique_destination(
                 date, title, message_id
             )
 
-            if message_id in known_ids or destination.exists():
+            plan = import_plan(
+                str(message.get("Subject") or ""),
+                message_id,
+                known_ids,
+                destination,
+            )
 
+            if plan == "reject":
+                print(f"Rejected correction with no matching newsletter: {filename}")
+                skipped += 1
+                continue
+
+            if plan == "skip":
                 # Only acknowledge issues that were already
                 # present when this workflow checked out main.
                 # A message saved during this run stays unread
@@ -589,7 +724,10 @@ def main():
             known_ids.add(message_id)
             imported += 1
 
-            print(f"Saved newsletter: {filename}")
+            if plan == "correct":
+                print(f"Corrected newsletter: {filename}")
+            else:
+                print(f"Saved newsletter: {filename}")
 
             # Leave newly imported messages unread until
             # the next run confirms they exist on main.

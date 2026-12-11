@@ -192,7 +192,7 @@ class NewsletterImportTests(unittest.TestCase):
         self.assertEqual(again_name, filename)
         self.assertTrue(again_path.exists())
 
-    def test_different_message_with_the_same_title_gets_its_own_file(self):
+    def test_forward_of_the_same_issue_uses_the_same_file(self):
         first = importer.NEWSLETTERS / "2025-12-16-weekly-news.md"
         first.write_text(
             "---\n"
@@ -205,8 +205,207 @@ class NewsletterImportTests(unittest.TestCase):
         filename, destination = importer.unique_destination(
             "2025-12-16", "Weekly News", "<second@church>"
         )
-        self.assertNotEqual(filename, first.name)
+        self.assertEqual(filename, first.name)
+        self.assertTrue(destination.exists())
+
+    def message_with_subject(self, subject, sent="Sat, 14 Nov 2026 15:00:00 +0000", message_id="<issue@church>"):
+        raw = (
+            "From: moledaughtry@aol.com\r\n"
+            f"Subject: {subject}\r\n"
+            f"Date: {sent}\r\n"
+            f"Message-ID: {message_id}\r\n"
+            "Authentication-Results: purelymail.com; dmarc=pass header.from=aol.com\r\n"
+            "Content-Type: text/plain; charset=utf-8\r\n"
+            "\r\n"
+            "Hello from the church.\r\n"
+        ).encode()
+        return email.message_from_bytes(raw, policy=policy.default)
+
+    def test_secretary_subject_uses_publication_date_not_sent_date(self):
+        subject = (
+            "New-Jerusalem-Church-of-God NEWS -- Sunday, NOVEMBER 1, 2026 "
+            "-- https://njcogchurch.org/"
+        )
+        message = self.message_with_subject(subject)
+        self.assertEqual(importer.get_issue_date(message), "2026-11-01")
+        self.assertEqual(
+            importer.newsletter_title(subject),
+            "New-Jerusalem-Church-of-God NEWS",
+        )
+        filename, _destination = importer.unique_destination(
+            importer.get_issue_date(message),
+            importer.newsletter_title(subject),
+            "<issue@church>",
+        )
+        self.assertEqual(
+            filename,
+            "2026-11-01-new-jerusalem-church-of-god-news.md",
+        )
+
+    def test_subject_date_formats(self):
+        subjects = [
+            "News -- November 1, 2026",
+            "News -- Nov 1, 2026",
+            "News -- NOV. 01, 2026",
+            "News -- november 1, 2026",
+            "News -- Sunday, November 1, 2026",
+            "News -- 1 November 2026",
+            "News -- 2026-11-01",
+            "FW: RE: Fwd: News -- November 1, 2026 -- https://njcogchurch.org/",
+        ]
+        for subject in subjects:
+            with self.subTest(subject=subject):
+                message = self.message_with_subject(subject)
+                self.assertEqual(importer.get_issue_date(message), "2026-11-01")
+                self.assertNotIn("2026", importer.newsletter_title(subject))
+                self.assertNotIn("http", importer.newsletter_title(subject).lower())
+                self.assertNotIn("fwd", importer.newsletter_title(subject).lower())
+                self.assertNotIn("sunday", importer.newsletter_title(subject).lower())
+
+    def test_invalid_subject_date_falls_back_to_sent_date(self):
+        message = self.message_with_subject(
+            "News -- February 31, 2026",
+            sent="Sat, 14 Nov 2026 15:00:00 +0000",
+        )
+        self.assertEqual(importer.get_issue_date(message), "2026-11-14")
+
+    def test_missing_subject_date_falls_back_to_sent_date(self):
+        message = self.message_with_subject(
+            "News without a date",
+            sent="Sat, 14 Nov 2026 15:00:00 +0000",
+        )
+        self.assertEqual(importer.get_issue_date(message), "2026-11-14")
+        self.assertEqual(importer.newsletter_title("News without a date"), "News without a date")
+
+    def test_forward_on_a_later_day_is_the_same_newsletter(self):
+        original = (
+            "New-Jerusalem-Church-of-God NEWS -- Sunday, NOVEMBER 1, 2026 "
+            "-- https://njcogchurch.org/"
+        )
+        forwarded = "Fwd: " + original
+        first = self.message_with_subject(original, message_id="<original@church>")
+        second = self.message_with_subject(
+            forwarded,
+            sent="Wed, 18 Nov 2026 15:00:00 +0000",
+            message_id="<forward@church>",
+        )
+        self.assertEqual(importer.get_issue_date(first), importer.get_issue_date(second))
+        self.assertEqual(
+            importer.newsletter_title(original),
+            importer.newsletter_title(forwarded),
+        )
+        filename, destination = importer.unique_destination(
+            importer.get_issue_date(first),
+            importer.newsletter_title(original),
+            "<original@church>",
+        )
+        destination.write_text("---\ntitle: \"News\"\ndate: \"2026-11-01\"\n---\n", encoding="utf-8")
+        again_name, again_path = importer.unique_destination(
+            importer.get_issue_date(second),
+            importer.newsletter_title(forwarded),
+            "<forward@church>",
+        )
+        self.assertEqual(again_name, filename)
+        self.assertTrue(again_path.exists())
+        self.assertTrue(filename.startswith("2026-11-01-"))
+
+    def test_correction_replaces_content_and_keeps_the_publication_date(self):
+        subject = (
+            "New-Jerusalem-Church-of-God NEWS -- Sunday, NOVEMBER 1, 2026 "
+            "-- https://njcogchurch.org/"
+        )
+        correction_subject = "Fwd: CORRECTION: " + subject
+        title = importer.newsletter_title(subject)
+        date = "2026-11-01"
+        self.assertEqual(importer.newsletter_title(correction_subject), title)
+        self.assertTrue(importer.is_correction(correction_subject))
+        self.assertTrue(importer.is_correction("correction: " + subject))
+        filename, destination = importer.unique_destination(date, title, "<original@church>")
+        original = self.message_with_subject(subject, message_id="<original@church>")
+        importer.save_newsletter(original, "<original@church>", destination)
+        kept = importer.MEDIA / "kept-from-another-issue.png"
+        kept.write_bytes(b"keep")
+        corrected = self.message_with_subject(
+            correction_subject,
+            sent="Wed, 18 Nov 2026 15:00:00 +0000",
+            message_id="<correction@church>",
+        )
+        corrected.set_content(
+            "<p>Corrected announcement</p><script>alert(1)</script>"
+            '<img src="https://example.com/photo.jpg" alt="Corrected photo">',
+            subtype="html",
+        )
+        self.assertEqual(
+            importer.import_plan(correction_subject, "<correction@church>", set(), destination),
+            "correct",
+        )
+        importer.save_newsletter(corrected, "<correction@church>", destination)
+        metadata = importer.read_metadata(destination)
+        text = destination.read_text(encoding="utf-8")
+        self.assertEqual(metadata["date"], date)
+        self.assertEqual(metadata["title"], title)
+        self.assertEqual(destination.name, filename)
+        self.assertIn("Corrected announcement", text)
+        self.assertNotIn("Hello from the church", text)
+        self.assertNotIn("<script>", text.lower())
+        self.assertIn("https://example.com/photo.jpg", text)
+        self.assertIn("<correction@church>", metadata["message_ids"])
+        self.assertIn("<original@church>", metadata["message_ids"])
+        self.assertTrue(kept.exists())
+        known = importer.existing_message_ids()
+        self.assertEqual(
+            importer.import_plan(correction_subject, "<correction@church>", known, destination),
+            "skip",
+        )
+
+    def test_ordinary_duplicate_is_not_a_correction(self):
+        subject = "News -- November 1, 2026"
+        filename, destination = importer.unique_destination(
+            "2026-11-01", importer.newsletter_title(subject), "<original@church>"
+        )
+        destination.write_text('---\ntitle: "News"\ndate: "2026-11-01"\n---\n', encoding="utf-8")
+        self.assertEqual(
+            importer.import_plan("Fwd: " + subject, "<forward@church>", set(), destination),
+            "skip",
+        )
+        self.assertTrue(filename.startswith("2026-11-01-"))
+
+    def test_correction_without_a_matching_newsletter_is_rejected(self):
+        subject = "CORRECTION: News -- November 1, 2026"
+        _filename, destination = importer.unique_destination(
+            "2026-11-01", importer.newsletter_title(subject), "<missing@church>"
+        )
         self.assertFalse(destination.exists())
+        self.assertEqual(
+            importer.import_plan(subject, "<missing@church>", set(), destination),
+            "reject",
+        )
+        self.assertFalse(destination.exists())
+
+    def test_unauthorized_correction_is_rejected(self):
+        message, _raw = self.message(
+            "stranger@example.com",
+            "mx.purelymail.com; dmarc=pass header.from=example.com",
+        )
+        message.replace_header(
+            "Subject",
+            "CORRECTION: News -- November 1, 2026",
+        )
+        allowed, sender, reason = importer.sender_check(message)
+        self.assertFalse(allowed)
+        self.assertEqual(sender, "stranger@example.com")
+        self.assertEqual(reason, "unauthorized sender")
+
+    def test_publication_date_sorts_ahead_of_a_later_sent_newsletter(self):
+        older = importer.NEWSLETTERS / "2026-11-01-november-news.md"
+        newer = importer.NEWSLETTERS / "2026-12-06-december-news.md"
+        older.write_text('---\ntitle: "November News"\ndate: "2026-11-01"\n---\n', encoding="utf-8")
+        newer.write_text('---\ntitle: "December News"\ndate: "2026-12-06"\n---\n', encoding="utf-8")
+        importer.rebuild_index()
+        issues = importer.json.loads(importer.INDEX_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(issues[0]["date"], "2026-12-06")
+        self.assertEqual(issues[1]["date"], "2026-11-01")
+        self.assertEqual(issues[1]["date"][:7], "2026-11")
 
     def test_index_lists_newest_issue_first(self):
         older = importer.NEWSLETTERS / "2025-12-14-older.md"
