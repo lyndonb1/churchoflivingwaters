@@ -84,7 +84,7 @@
               </div>
             </details>
           </div>
-          <article id="newsletter-imported" hidden class="newsletter-body"></article>
+          <article id="newsletter-imported" hidden class="newsletter-content"></article>
           <div id="newsletter-preserved">
           <div class="text-center mb-8">
             <h1 class="text-3xl font-bold tracking-tight text-white mb-2">NEW JERUSALEM CITY OF GOD</h1>
@@ -263,11 +263,24 @@
 
     <!-- Scripts: icons init -->
     <style>
-      .newsletter-body { overflow-wrap: anywhere; }
-      .newsletter-body img { max-width: 100%; height: auto; }
-      .newsletter-body a { color: rgb(125 211 252); text-decoration: underline; }
-      .newsletter-body p, .newsletter-body li { margin-top: 0.75rem; line-height: 1.7; }
-      .newsletter-body h1, .newsletter-body h2, .newsletter-body h3 { margin-top: 1.25rem; font-weight: 700; }
+      .newsletter-content {
+        background: #ffffff;
+        color: #1c1917;
+        padding: 1.25rem;
+        border-radius: 0.75rem;
+        max-width: 100%;
+        overflow-x: auto;
+        box-sizing: border-box;
+        text-align: left;
+      }
+      .newsletter-content * { all: revert; }
+      @media (max-width: 640px) {
+        .newsletter-content { padding: 0.75rem; }
+        .newsletter-content img {
+          max-width: 100% !important;
+          height: auto !important;
+        }
+      }
     </style>
     <script src="https://unpkg.com/lucide@0.462.0/dist/umd/lucide.min.js"></script>
     <script>

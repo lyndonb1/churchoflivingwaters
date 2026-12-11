@@ -59,32 +59,44 @@ class NewsletterHTML(HTMLParser):
     ALLOWED_TAGS = {
         "p", "br", "div", "span",
         "h1", "h2", "h3", "h4", "h5", "h6",
-        "strong", "b", "em", "i", "u",
+        "strong", "b", "em", "i", "u", "s", "strike", "small", "font",
         "ul", "ol", "li", "blockquote",
-        "table", "thead", "tbody",
+        "table", "thead", "tbody", "tfoot", "caption", "colgroup", "col",
         "tr", "td", "th", "hr",
         "a", "img", "pre", "code",
         "center", "sup", "sub",
     }
 
     BLOCKED_TAGS = {
-        "script", "style", "iframe", "object",
+        "script", "iframe", "object",
         "embed", "svg", "form", "textarea",
-        "button", "head", "template",
+        "button", "template", "noscript",
+        "link", "meta", "title",
     }
 
-    VOID_TAGS = {"br", "hr", "img"}
+    VOID_TAGS = {"br", "hr", "img", "col"}
 
     def __init__(self, images):
         super().__init__(convert_charrefs=True)
         self.images = images
         self.output = []
+        self.css = []
         self.blocked = []
+        self.in_style = 0
+        self.cell_padding = []
 
     def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        if self.in_style:
+            return
+
         if self.blocked:
             if tag in self.BLOCKED_TAGS:
                 self.blocked.append(tag)
+            return
+
+        if tag == "style":
+            self.in_style += 1
             return
 
         if tag in self.BLOCKED_TAGS:
@@ -94,8 +106,12 @@ class NewsletterHTML(HTMLParser):
         if tag not in self.ALLOWED_TAGS:
             return
 
-        attrs = dict(attrs)
-        safe_attrs = []
+        attrs = {key.lower(): value for key, value in attrs}
+        if tag == "table":
+            self.cell_padding.append((attrs.get("cellpadding") or "").strip())
+        if tag in {"td", "th"} and self.cell_padding and self.cell_padding[-1]:
+            attrs["_cellpadding"] = self.cell_padding[-1]
+        safe_attrs = presentation_attributes(tag, attrs)
 
         if tag == "a":
             href = safe_url(attrs.get("href") or "", {"https", "http", "mailto"})
@@ -103,9 +119,9 @@ class NewsletterHTML(HTMLParser):
                 safe_attrs.append(
                     'href="' + html.escape(href, quote=True) + '"'
                 )
-                safe_attrs.append(
-                    'rel="noopener noreferrer"'
-                )
+                safe_attrs.append('rel="noopener noreferrer"')
+            if (attrs.get("target") or "").lower() == "_blank":
+                safe_attrs.append('target="_blank"')
 
         if tag == "img":
             src = attrs.get("src") or ""
@@ -124,38 +140,51 @@ class NewsletterHTML(HTMLParser):
             safe_attrs.append(
                 'src="' + html.escape(src, quote=True) + '"'
             )
-
             alt = attrs.get("alt") or "Newsletter image"
             safe_attrs.append(
                 'alt="' + html.escape(alt, quote=True) + '"'
             )
-            safe_attrs.append('loading="lazy"')
 
         attributes = (
             " " + " ".join(safe_attrs)
             if safe_attrs else ""
         )
-
         self.output.append(f"<{tag}{attributes}>")
 
     def handle_endtag(self, tag):
+        tag = tag.lower()
+        if tag == "style" and self.in_style and not self.blocked:
+            self.in_style -= 1
+            return
+
+        if self.in_style:
+            return
+
         if self.blocked:
             if tag == self.blocked[-1]:
                 self.blocked.pop()
             return
 
-        if (
-            tag in self.ALLOWED_TAGS
-            and tag not in self.VOID_TAGS
-        ):
+        if tag == "table" and self.cell_padding:
+            self.cell_padding.pop()
+
+        if tag in self.ALLOWED_TAGS and tag not in self.VOID_TAGS:
             self.output.append(f"</{tag}>")
 
     def handle_data(self, data):
-        if not self.blocked:
+        if self.in_style and not self.blocked:
+            self.css.append(data)
+            return
+        if not self.blocked and not self.in_style:
             self.output.append(html.escape(data))
 
+    def handle_comment(self, data):
+        return
+
     def result(self):
-        return "".join(self.output)
+        stylesheet = sanitize_stylesheet("".join(self.css))
+        style = f"<style>{stylesheet}</style>" if stylesheet else ""
+        return style + "".join(self.output)
 
 
 # ==========================================
@@ -172,6 +201,658 @@ def safe_url(url, schemes):
     if scheme not in schemes:
         return ""
     return url
+
+
+SAFE_CSS_PROPERTIES = {
+    "color", "background", "background-color",
+    "font", "font-family", "font-size", "font-weight", "font-style",
+    "font-variant", "line-height", "letter-spacing", "word-spacing",
+    "text-align", "text-decoration", "text-indent", "text-transform",
+    "white-space",
+    "margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
+    "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
+    "border", "border-top", "border-right", "border-bottom", "border-left",
+    "border-width", "border-style", "border-color", "border-radius",
+    "border-collapse", "border-spacing",
+    "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
+    "border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
+    "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
+    "width", "height", "max-width", "min-width", "max-height", "min-height",
+    "vertical-align",
+    "list-style", "list-style-type", "list-style-position",
+    "float", "clear", "display",
+    "caption-side", "table-layout", "empty-cells", "direction",
+}
+
+_CSS_VALUE_RE = re.compile(r"""[a-zA-Z0-9\s#.,%()'"/:+\-!]*""")
+_CSS_SELECTOR_RE = re.compile(r"""[a-zA-Z0-9_.:#\s,>+~\[\]="'*\-]+""")
+_UNSAFE_CSS_RE = re.compile(
+    r"url\s*\(|expression\s*\(|javascript\s*:|vbscript\s*:|"
+    r"@import|@charset|-moz-binding|behavior\s*:|\\|<|\{|\}",
+    re.IGNORECASE,
+)
+_DISPLAY_VALUES = {
+    "block", "inline", "inline-block", "table", "table-row", "table-cell",
+    "table-header-group", "table-row-group", "table-footer-group",
+    "list-item", "none",
+}
+_ALIGNMENTS = {"left", "right", "center", "justify", "top", "middle", "bottom", "baseline"}
+_MEASURE_RE = re.compile(r"^\d+(\.\d+)?(%|px)?$")
+_CLASS_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_:\- ]{0,200}$")
+_ID_RE = re.compile(r"[A-Za-z][A-Za-z0-9_:\-]{0,80}$")
+
+
+def sanitize_css_value(prop, value):
+    if not value or _UNSAFE_CSS_RE.search(value):
+        return ""
+    if not _CSS_VALUE_RE.fullmatch(value):
+        return ""
+    lowered = value.lower().strip()
+    if prop == "display" and lowered not in _DISPLAY_VALUES:
+        return ""
+    if prop == "float" and lowered not in {"left", "right", "none"}:
+        return ""
+    if prop == "clear" and lowered not in {"left", "right", "both", "none"}:
+        return ""
+    return value.strip()
+
+
+def split_declarations(text):
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+    parts = []
+    current = []
+    quote = ""
+    depth = 0
+    for char in text:
+        if quote:
+            current.append(char)
+            if char == quote:
+                quote = ""
+            continue
+        if char in "\"'":
+            quote = char
+            current.append(char)
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")" and depth:
+            depth -= 1
+        if char == ";" and depth == 0:
+            parts.append("".join(current))
+            current = []
+            continue
+        current.append(char)
+    if current:
+        parts.append("".join(current))
+
+    declarations = []
+    for part in parts:
+        if ":" not in part:
+            continue
+        prop, value = part.split(":", 1)
+        prop = prop.strip().lower()
+        value = sanitize_css_value(prop, value.strip())
+        if prop in SAFE_CSS_PROPERTIES and value:
+            declarations.append(f"{prop}: {value}")
+    return "; ".join(declarations)
+
+
+def scope_selector(selector):
+    selector = " ".join(selector.split())
+    if not selector or not _CSS_SELECTOR_RE.fullmatch(selector):
+        return ""
+    if _UNSAFE_CSS_RE.search(selector):
+        return ""
+    scoped = []
+    for part in selector.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        part = re.sub(
+            r"#([A-Za-z][A-Za-z0-9_:\-]*)",
+            r"#nl-\1",
+            part,
+        )
+        if part.lower() in {"body", "html"}:
+            scoped.append(".newsletter-content")
+        else:
+            scoped.append(".newsletter-content " + part)
+    return ", ".join(scoped)
+
+
+def sanitize_stylesheet(css):
+    css = css.replace("<", "")
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+    return "".join(_sanitize_css_rules(css))
+
+
+def _sanitize_css_rules(css):
+    rules = []
+    index = 0
+    length = len(css)
+    while index < length:
+        while index < length and css[index].isspace():
+            index += 1
+        if index >= length:
+            break
+        if css[index] == "@":
+            semicolon = css.find(";", index)
+            prelude_end = css.find("{", index)
+            if prelude_end == -1 or (semicolon != -1 and semicolon < prelude_end):
+                index = semicolon + 1 if semicolon != -1 else length
+                continue
+            prelude = " ".join(css[index:prelude_end].split())
+            index = prelude_end + 1
+            depth = 1
+            start = index
+            while index < length and depth:
+                if css[index] == "{":
+                    depth += 1
+                elif css[index] == "}":
+                    depth -= 1
+                index += 1
+            body = css[start:index - 1]
+            if prelude.lower().startswith("@media") and re.fullmatch(
+                r"@media[a-zA-Z0-9\s:()\-,.]+", prelude
+            ):
+                inner = "".join(_sanitize_css_rules(body))
+                if inner:
+                    rules.append(f"{prelude}{{{inner}}}")
+            continue
+
+        selector_end = css.find("{", index)
+        if selector_end == -1:
+            break
+        selector = scope_selector(css[index:selector_end])
+        index = selector_end + 1
+        depth = 1
+        start = index
+        while index < length and depth:
+            if css[index] == "{":
+                depth += 1
+            elif css[index] == "}":
+                depth -= 1
+            index += 1
+        declarations = split_declarations(css[start:index - 1])
+        if selector and declarations:
+            rules.append(f"{selector}{{{declarations}}}")
+    return rules
+
+
+def presentation_attributes(tag, attrs):
+    safe = []
+    style = split_declarations(attrs.get("style") or "")
+    declared = {
+        part.split(":", 1)[0].strip()
+        for part in style.split(";")
+        if ":" in part
+    }
+    for name in ("width", "height"):
+        if name in declared:
+            continue
+        value = (attrs.get(name) or "").strip()
+        if re.fullmatch(r"\d+(?:\.\d+)?", value):
+            declared.add(name)
+            style = f"{style}; {name}: {value}px" if style else f"{name}: {value}px"
+        elif re.fullmatch(r"\d+(?:\.\d+)?%", value):
+            declared.add(name)
+            style = f"{style}; {name}: {value}" if style else f"{name}: {value}"
+    padding = (attrs.get("_cellpadding") or "").strip()
+    if padding and re.fullmatch(r"\d{1,3}", padding) and "padding" not in declared:
+        style = f"{style}; padding: {padding}px" if style else f"padding: {padding}px"
+    border = (attrs.get("border") or "").strip()
+    if (
+        tag in {"table", "td", "th"}
+        and re.fullmatch(r"[1-9]\d{0,2}", border)
+        and "border" not in declared
+        and "border-width" not in declared
+        and "border-style" not in declared
+    ):
+        style = f"{style}; border: {border}px solid" if style else f"border: {border}px solid"
+    if style:
+        safe.append('style="' + html.escape(style, quote=True) + '"')
+
+    class_name = attrs.get("class") or ""
+    if _CLASS_RE.fullmatch(class_name.strip()) and class_name.strip():
+        safe.append('class="' + html.escape(class_name.strip(), quote=True) + '"')
+
+    element_id = attrs.get("id") or ""
+    if _ID_RE.fullmatch(element_id):
+        safe.append('id="nl-' + html.escape(element_id, quote=True) + '"')
+
+    alignment = (attrs.get("align") or "").lower()
+    if alignment in _ALIGNMENTS:
+        safe.append(f'align="{alignment}"')
+
+    for color_name in ("bgcolor", "color"):
+        color = safe_color(attrs.get(color_name) or "")
+        if color and (color_name == "bgcolor" or tag == "font"):
+            safe.append(f'{color_name}="{color}"')
+
+    if tag == "font":
+        face = attrs.get("face") or ""
+        if face and _CSS_VALUE_RE.fullmatch(face) and not _UNSAFE_CSS_RE.search(face):
+            safe.append('face="' + html.escape(face, quote=True) + '"')
+        size = (attrs.get("size") or "").strip()
+        if re.fullmatch(r"[1-7]|[+-][1-7]", size):
+            safe.append(f'size="{size}"')
+
+    for name in (
+        "width", "height", "border", "cellpadding", "cellspacing",
+        "hspace", "vspace", "colspan", "rowspan",
+    ):
+        value = (attrs.get(name) or "").strip()
+        if _MEASURE_RE.fullmatch(value) or (
+            name in {"colspan", "rowspan", "border", "cellpadding", "cellspacing", "hspace", "vspace"}
+            and re.fullmatch(r"\d{1,4}", value)
+        ):
+            safe.append(f'{name}="{value}"')
+
+    valign = (attrs.get("valign") or "").lower()
+    if valign in {"top", "middle", "bottom", "baseline"}:
+        safe.append(f'valign="{valign}"')
+
+    if "nowrap" in attrs:
+        safe.append("nowrap")
+
+    return safe
+
+
+def safe_color(value):
+    value = (value or "").strip()
+    if re.fullmatch(r"#[0-9a-fA-F]{3,8}", value):
+        return value
+    if re.fullmatch(r"[a-zA-Z]{3,20}", value):
+        return value.lower()
+    return ""
+
+
+class _HTMLNode:
+    def __init__(self, tag, attrs):
+        self.tag = tag
+        self.attrs = attrs or []
+        self.children = []
+
+
+class _FragmentBuilder(HTMLParser):
+    VOID = {
+        "area", "base", "br", "col", "embed", "hr", "img", "input",
+        "link", "meta", "source", "track", "wbr",
+    }
+    DROP = {
+        "script", "iframe", "object", "embed", "svg", "form",
+        "textarea", "button", "template", "noscript", "link",
+        "meta", "title",
+    }
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.root = _HTMLNode(None, [])
+        self.stack = [self.root]
+        self.drop_depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        if self.drop_depth:
+            if tag in self.DROP:
+                self.drop_depth += 1
+            return
+        if tag in self.DROP:
+            if tag not in self.VOID:
+                self.drop_depth = 1
+            return
+        node = _HTMLNode(tag, attrs)
+        self.stack[-1].children.append(node)
+        if tag not in self.VOID:
+            self.stack.append(node)
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        if self.drop_depth:
+            if tag in self.DROP:
+                self.drop_depth -= 1
+            return
+        for index in range(len(self.stack) - 1, 0, -1):
+            if self.stack[index].tag == tag:
+                del self.stack[index:]
+                return
+
+    def handle_data(self, data):
+        if not self.drop_depth and data:
+            self.stack[-1].children.append(data)
+
+    def handle_comment(self, data):
+        return
+
+
+_FORWARD_MARKER_RE = re.compile(
+    r"(?:-{2,}\s*forwarded message\s*-{2,}"
+    r"|begin forwarded message\s*:"
+    r"|-{2,}\s*original message\s*-{2,})",
+    re.IGNORECASE,
+)
+_HEADER_LINE_RE = re.compile(
+    r"^(from|sent|to|cc|bcc|subject|date|reply-to)\s*:",
+    re.IGNORECASE,
+)
+_CLIENT_FOOTERS = {
+    "sent from my iphone",
+    "sent from my ipad",
+    "sent from my android",
+    "sent from my android device",
+    "sent from mail for windows",
+    "sent from outlook for ios",
+    "sent from outlook for android",
+    "get outlook for ios",
+    "get outlook for android",
+    "sent from aol mobile mail",
+    "sent from aol email",
+    "sent from aol mail",
+    "sent from the all-new aol app",
+    "sent from yahoo mail",
+    "sent from yahoo mail for iphone",
+}
+_CHROME_IDS = {"divrplyfwdmsg", "appendonsend"}
+_CHROME_CLASSES = {"gmail_attr", "moz-cite-prefix", "moz-forward-container"}
+
+
+def _element_id(node):
+    for key, value in node.attrs:
+        if key.lower() == "id" and value:
+            return value.strip().lower()
+    return ""
+
+
+def _element_classes(node):
+    for key, value in node.attrs:
+        if key.lower() == "class" and value:
+            return set(value.lower().split())
+    return set()
+
+
+def _node_text(node):
+    if isinstance(node, str):
+        return node
+    parts = []
+    for child in node.children:
+        if isinstance(child, str):
+            parts.append(child)
+        elif child.tag == "br":
+            parts.append("\n")
+        else:
+            parts.append(_node_text(child))
+            if child.tag in {"p", "div", "tr", "li", "h1", "h2", "h3", "blockquote"}:
+                parts.append("\n")
+    return "".join(parts)
+
+
+def _content_lines(text):
+    text = (text or "").replace("\xa0", " ")
+    return [
+        re.sub(r"\s+", " ", line).strip()
+        for line in text.splitlines()
+        if line.strip()
+    ]
+
+
+def _is_footer_line(line):
+    compact = " ".join(line.lower().split()).strip(" -—*")
+    return compact in _CLIENT_FOOTERS or compact.startswith("sent from my ")
+
+
+def _is_chrome_line(line):
+    return bool(
+        _HEADER_LINE_RE.match(line)
+        or _FORWARD_MARKER_RE.search(line)
+        or _is_footer_line(line)
+    )
+
+
+def _is_header_text(text):
+    lines = _content_lines(text)
+    if not 2 <= len(lines) <= 12:
+        return False
+    matched = [line for line in lines if _HEADER_LINE_RE.match(line)]
+    if len(matched) < 2 or len(matched) / len(lines) < 0.75:
+        return False
+    labels = {_HEADER_LINE_RE.match(line).group(1).lower() for line in matched}
+    return len(labels) >= 2
+
+
+def _is_marker_text(text):
+    lines = _content_lines(text)
+    if not lines or len(" ".join(lines)) > 240:
+        return False
+    return all(
+        _FORWARD_MARKER_RE.search(line) or _is_footer_line(line)
+        for line in lines
+    ) and any(_FORWARD_MARKER_RE.search(line) for line in lines)
+
+
+def _substantial_prose(text):
+    prose = [line for line in _content_lines(text) if not _is_chrome_line(line)]
+    if not prose:
+        return False
+    return sum(len(line) for line in prose) >= 40 or len(prose) >= 3
+
+
+def _is_footer_text(text):
+    lines = _content_lines(text)
+    return bool(lines) and len(lines) <= 4 and all(_is_footer_line(line) for line in lines)
+
+
+def _is_cut_point(node):
+    if isinstance(node, str) or node.tag is None:
+        return False
+    text = _node_text(node)
+    if _substantial_prose(text):
+        return False
+    if _element_id(node) in _CHROME_IDS or _element_classes(node) & _CHROME_CLASSES:
+        return True
+    return _is_header_text(text) or _is_marker_text(text)
+
+
+def _contains_cut(node):
+    if isinstance(node, str):
+        return _FORWARD_MARKER_RE.search(node) is not None
+    if _is_cut_point(node):
+        return True
+    return any(_contains_cut(child) for child in node.children)
+
+
+def _collect_styles(nodes):
+    styles = []
+    for node in nodes:
+        if isinstance(node, str):
+            continue
+        if node.tag == "style":
+            styles.append(node)
+        else:
+            styles.extend(_collect_styles(node.children))
+    return styles
+
+
+def strip_header_prefix(text):
+    lines = (text or "").replace("\xa0", " ").splitlines()
+    index = 0
+    while index < len(lines) and not lines[index].strip():
+        index += 1
+    scan = index
+    matched = 0
+    total = 0
+    while scan < len(lines) and total < 12:
+        current = re.sub(r"\s+", " ", lines[scan]).strip()
+        if not current:
+            if matched >= 2:
+                break
+            scan += 1
+            continue
+        if _HEADER_LINE_RE.match(current) or _FORWARD_MARKER_RE.search(current):
+            matched += 1
+            total += 1
+            scan += 1
+            continue
+        break
+    if matched >= 2:
+        return "\n".join(lines[scan:])
+    return text
+
+
+def strip_footer_suffix(text):
+    lines = (text or "").splitlines()
+    changed = False
+    while lines and _is_footer_line(re.sub(r"\s+", " ", lines[-1]).strip()):
+        lines.pop()
+        changed = True
+        while lines and not lines[-1].strip():
+            lines.pop()
+    if not changed:
+        return text or ""
+    return "\n".join(lines)
+
+
+def clean_plain_text(text):
+    matches = list(_FORWARD_MARKER_RE.finditer(text or ""))
+    if matches:
+        text = text[matches[-1].end():]
+    return strip_footer_suffix(strip_header_prefix(text)).strip()
+
+
+def _is_leading_chrome(node):
+    text = node if isinstance(node, str) else _node_text(node)
+    lines = _content_lines(text)
+    if isinstance(node, str):
+        return not lines or all(_is_chrome_line(line) for line in lines)
+    if node.tag in {"br", "hr"} and not lines:
+        return True
+    if lines and all(_is_chrome_line(line) for line in lines):
+        return True
+    if _substantial_prose(text):
+        return False
+    return _is_cut_point(node)
+
+
+def _is_trailing_footer(node):
+    text = node if isinstance(node, str) else _node_text(node)
+    return _is_footer_text(text)
+
+
+def _strip_edges(nodes):
+    while nodes and _is_leading_chrome(nodes[0]):
+        nodes.pop(0)
+    while nodes and _is_trailing_footer(nodes[-1]):
+        nodes.pop()
+    if nodes and isinstance(nodes[-1], str):
+        nodes[-1] = strip_footer_suffix(nodes[-1])
+        if not nodes[-1].strip():
+            nodes.pop()
+    return nodes
+
+
+def _render_node(node):
+    if isinstance(node, str):
+        cleaned = strip_footer_suffix(node)
+        return [cleaned] if cleaned else []
+    if node.tag is None:
+        if _contains_cut(node):
+            return _content_after_cut(node)
+        return _normalize_children(node.children)
+    if _is_footer_text(_node_text(node)) and not _substantial_prose(_node_text(node)):
+        return []
+    if _contains_cut(node):
+        return _content_after_cut(node)
+    node.children = _normalize_children(node.children)
+    return [node]
+
+
+def _normalize_children(children):
+    output = []
+    for child in children:
+        output.extend(_render_node(child))
+    return _strip_edges(output)
+
+
+def _content_after_cut(node):
+    last = None
+    for index, child in enumerate(node.children):
+        if _contains_cut(child):
+            last = index
+    if last is None:
+        return _normalize_children(node.children)
+
+    child = node.children[last]
+    discarded = list(node.children[:last])
+    if isinstance(child, str):
+        kept = [clean_plain_text(child)]
+        rest = node.children[last + 1:]
+    elif _is_cut_point(child):
+        discarded.append(child)
+        kept = []
+        rest = node.children[last + 1:]
+    else:
+        kept = _content_after_cut(child)
+        rest = node.children[last + 1:]
+
+    pieces = _collect_styles(discarded) + kept
+    for item in rest:
+        pieces.extend(_render_node(item))
+    return _strip_edges(pieces)
+
+
+def _serialize_fragment(nodes):
+    parts = []
+    for node in nodes:
+        if isinstance(node, str):
+            parts.append(html.escape(node))
+            continue
+        if node.tag == "style":
+            css = "".join(
+                child for child in node.children if isinstance(child, str)
+            ).replace("<", "")
+            parts.append("<style>" + css + "</style>")
+            continue
+        attributes = []
+        for key, value in node.attrs:
+            attributes.append(
+                html.escape(key, quote=True)
+                + '="'
+                + html.escape(value or "", quote=True)
+                + '"'
+            )
+        attr_text = (" " + " ".join(attributes)) if attributes else ""
+        if node.tag in _FragmentBuilder.VOID:
+            parts.append(f"<{node.tag}{attr_text}>")
+            continue
+        parts.append(f"<{node.tag}{attr_text}>")
+        parts.append(_serialize_fragment(node.children))
+        parts.append(f"</{node.tag}>")
+    return "".join(parts)
+
+
+def strip_email_chrome(markup):
+    """Keep the newsletter and remove the surrounding email."""
+    builder = _FragmentBuilder()
+    builder.feed(markup or "")
+    builder.close()
+    return _serialize_fragment(_render_node(builder.root))
+
+
+def prepare_newsletter_html(markup, images, extra_images=()):
+    parser = NewsletterHTML(images)
+    parser.feed(strip_email_chrome(markup))
+    parser.close()
+    extras = []
+    for image_path in extra_images:
+        safe_path = html.escape(image_path, quote=True)
+        extras.append(
+            f'<p><img src="{safe_path}" alt="Newsletter image"></p>'
+        )
+    return (
+        '<div class="newsletter-content">'
+        + parser.result()
+        + "".join(extras)
+        + "</div>"
+    )
 
 
 def slugify(value):
@@ -491,25 +1172,14 @@ def extract_body(message, images, attachments):
     body = body_part.get_content()
 
     if body_part.get_content_type() == "text/html":
-        sanitizer = NewsletterHTML(images)
-        sanitizer.feed(body)
-        sanitizer.close()
-        body = sanitizer.result()
-    else:
-        body = (
-            "<p>"
-            + html.escape(body).replace("\n", "<br>")
-            + "</p>"
-        )
+        return prepare_newsletter_html(body, images, attachments)
 
-    for image_path in attachments:
-        safe_path = html.escape(image_path, quote=True)
-        body += (
-            f'<p><img src="{safe_path}" '
-            'alt="Newsletter image"></p>'
-        )
-
-    return body
+    text = clean_plain_text(body)
+    return prepare_newsletter_html(
+        "<p>" + html.escape(text).replace("\n", "<br>") + "</p>",
+        images,
+        attachments,
+    )
 
 
 def save_newsletter(message, message_id, destination):
@@ -526,6 +1196,7 @@ def save_newsletter(message, message_id, destination):
         message_ids.extend(existing.get("message_ids") or [])
     if message_id not in message_ids:
         message_ids.append(message_id)
+    message_ids = [item for item in dict.fromkeys(message_ids) if item]
 
     images, attachments = save_images(message)
     body = extract_body(message, images, attachments)

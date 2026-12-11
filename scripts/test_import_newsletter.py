@@ -169,6 +169,172 @@ class NewsletterImportTests(unittest.TestCase):
         self.assertNotIn("<script>", parser.result().lower())
         self.assertNotIn("alert", parser.result())
 
+    def newsletter_markup(self):
+        return (
+            "<style>"
+            "p.headline { font-family: Georgia, \"Times New Roman\", serif; "
+            "color: #123456; text-align: center; font-size: 22px; font-weight: bold; }"
+            ".bad { background: url(https://evil.test/x.png); position: fixed; top: 0; }"
+            "@import url(\"https://evil.test/x.css\");"
+            "</style>"
+            "<div onclick=\"alert(1)\" style=\"background-color: #fffaf0; padding: 12px; "
+            "font-family: Georgia, serif; line-height: 1.5;\">"
+            "<h1 style=\"text-align: center; color: #4a1c6b; font-size: 28px;\">Sunday News</h1>"
+            "<p class=\"headline\"><b>Welcome</b> <i>friends</i> <u>today</u></p>"
+            "<ul><li style=\"color: #333333;\">Prayer at 11</li></ul>"
+            "<table border=\"1\" cellpadding=\"4\" style=\"border-collapse: collapse;\">"
+            "<tr><td bgcolor=\"#efe6f7\" style=\"background-color: #efe6f7; padding: 8px;\">Service</td></tr>"
+            "</table>"
+            "<img src=\"cid:pic@church\" alt=\"Altar\" width=\"320\" height=\"180\" align=\"center\">"
+            "<p style=\"text-align: center;\"><a href=\"https://njcogchurch.org/\">Church site</a></p>"
+            "<p>Peace and Blessings,<br>Pastor Glen Benson<br>"
+            "New Jerusalem Church of God<br>pastor@njcogchurch.org</p>"
+            "</div>"
+            "<p>Sent from my iPhone</p>"
+        )
+
+    def assert_original_formatting(self, published):
+        self.assertIn("Sunday News", published)
+        self.assertIn("<b>Welcome</b>", published)
+        self.assertIn("<i>friends</i>", published)
+        self.assertIn("<u>today</u>", published)
+        self.assertIn("Pastor Glen Benson", published)
+        self.assertIn("pastor@njcogchurch.org", published)
+        self.assertIn("font-family: Georgia", published)
+        self.assertIn("text-align: center", published)
+        self.assertIn("#4a1c6b", published)
+        self.assertIn("#123456", published)
+        self.assertIn("background-color: #fffaf0", published)
+        self.assertIn("line-height: 1.5", published)
+        self.assertIn("border-collapse: collapse", published)
+        self.assertIn('width="320"', published)
+        self.assertIn('height="180"', published)
+        self.assertIn("width: 320px", published)
+        self.assertIn("height: 180px", published)
+        self.assertIn('align="center"', published)
+        self.assertIn('src="media/', published)
+        self.assertIn("https://njcogchurch.org/", published)
+        self.assertIn("<ul>", published)
+        self.assertIn(".newsletter-content", published)
+        self.assertNotIn("Sent from my iPhone", published)
+        self.assertNotIn("onclick", published.lower())
+        self.assertNotIn("<script", published.lower())
+        self.assertNotIn("javascript:", published.lower())
+        self.assertNotIn("@import", published.lower())
+        self.assertNotIn("expression", published.lower())
+        self.assertNotIn("url(", published.lower())
+        self.assertNotIn("position:", published.lower())
+        self.assertNotIn("evil.test", published)
+
+    def test_direct_newsletter_keeps_formatting_without_email_chrome(self):
+        published = importer.prepare_newsletter_html(
+            "<html><head><link rel=\"stylesheet\" href=\"https://evil.test/a.css\"></head><body>"
+            "<script>alert(1)</script>"
+            + self.newsletter_markup()
+            + "</body></html>",
+            {"pic@church": "media/pic.png"},
+        )
+        self.assert_original_formatting(published)
+        self.assertNotIn("evil.test", published)
+
+    def test_forwarded_newsletters_keep_formatting_without_email_chrome(self):
+        newsletter = self.newsletter_markup()
+        wrappers = {
+            "gmail": (
+                "<div>Please post this on the website.</div>"
+                "<div class=\"gmail_signature\">Lyndon B<br>lyndonb1001@gmail.com</div>"
+                "<div class=\"gmail_quote\"><div class=\"gmail_attr\">"
+                "---------- Forwarded message ---------<br>"
+                "From: Mole Daughtry &lt;moledaughtry@aol.com&gt;<br>"
+                "Date: Sun, Nov 1, 2026 at 9:00 AM<br>"
+                "Subject: News<br>To: newsletter@njcogchurch.org<br>"
+                "</div><blockquote>" + newsletter + "</blockquote></div>"
+            ),
+            "outlook": (
+                "<html><head><style>h1 { font-weight: bold; }</style></head><body>"
+                "<div>FYI, posting the attached news.</div>"
+                "<div id=\"divRplyFwdMsg\"><p><b>From:</b> Mole Daughtry<br>"
+                "<b>Sent:</b> Sunday, November 1, 2026 9:00 AM<br>"
+                "<b>To:</b> newsletter@njcogchurch.org<br>"
+                "<b>Cc:</b> office@example.com<br>"
+                "<b>Subject:</b> News</p></div>"
+                + newsletter + "</body></html>"
+            ),
+            "apple": (
+                "<div>Begin forwarded message:</div><blockquote type=\"cite\">"
+                "<div>From: Mole Daughtry &lt;moledaughtry@aol.com&gt;<br>"
+                "Subject: News<br>Date: November 1, 2026<br>"
+                "To: newsletter@njcogchurch.org<br></div>"
+                + newsletter + "</blockquote>"
+            ),
+            "aol": (
+                "<div>-----Original Message-----<br>"
+                "From: Mole Daughtry<br>Sent: Sunday, November 1, 2026<br>"
+                "To: newsletter@njcogchurch.org<br>Subject: News<br><br>"
+                "Sunday News is continued below.</div>"
+                + newsletter
+            ),
+        }
+        for name, markup in wrappers.items():
+            published = importer.prepare_newsletter_html(
+                markup, {"pic@church": "media/pic.png"}
+            )
+            self.assert_original_formatting(published)
+            self.assertNotIn("Forwarded message", published, name)
+            self.assertNotIn("Begin forwarded message", published, name)
+            self.assertNotIn("Original Message", published, name)
+            self.assertNotIn("newsletter@njcogchurch.org", published, name)
+            self.assertNotIn("Lyndon B", published, name)
+            self.assertNotIn("Please post this", published, name)
+            self.assertNotIn("FYI, posting", published, name)
+
+    def test_corrected_newsletter_keeps_formatting_and_publication_date(self):
+        subject = "News -- November 1, 2026"
+        correction_subject = "Fwd: CORRECTION: " + subject
+        title = importer.newsletter_title(subject)
+        _filename, destination = importer.unique_destination("2026-11-01", title, "<original@church>")
+        original = self.message_with_subject(subject, message_id="<original@church>")
+        importer.save_newsletter(original, "<original@church>", destination)
+        corrected = self.message_with_subject(
+            correction_subject,
+            sent="Wed, 18 Nov 2026 15:00:00 +0000",
+            message_id="<correction-format@church>",
+        )
+        corrected.set_content(
+            "<div>Please replace the saved issue.</div>"
+            "<div>---------- Forwarded message ---------<br>"
+            "From: Mole Daughtry<br>Sent: Sunday, November 1, 2026<br>"
+            "To: newsletter@njcogchurch.org<br>Subject: News</div>"
+            + self.newsletter_markup(),
+            subtype="html",
+        )
+        corrected.add_related(
+            bytes.fromhex(
+                "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+                "0000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082"
+            ),
+            maintype="image",
+            subtype="png",
+            cid="pic@church",
+        )
+        self.assertEqual(
+            importer.import_plan(
+                correction_subject, "<correction-format@church>", set(), destination
+            ),
+            "correct",
+        )
+        importer.save_newsletter(corrected, "<correction-format@church>", destination)
+        metadata = importer.read_metadata(destination)
+        published = destination.read_text(encoding="utf-8")
+        body = importer.json.loads(published.split("body: ", 1)[1].split("\n---", 1)[0])
+        self.assertEqual(metadata["date"], "2026-11-01")
+        self.assertEqual(metadata["title"], title)
+        self.assert_original_formatting(body)
+        published = body
+        self.assertNotIn("Please replace the saved issue", published)
+        self.assertNotIn("Hello from the church", published)
+        self.assertNotIn("newsletter@njcogchurch.org", published)
+
     def test_duplicate_message_uses_the_existing_file(self):
         message, raw = self.message(
             "moledaughtry@aol.com",
