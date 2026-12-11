@@ -70,9 +70,19 @@
       <div class="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8">
         <div class="rounded-2xl border border-white/10 bg-slate-900/50 p-6 backdrop-blur md:p-10">
           <div id="newsletter-archive" class="mb-8">
-            <h2 class="text-2xl font-semibold text-white">Newsletters</h2>
-            <p id="newsletter-status" class="mt-2 text-sm text-slate-300"></p>
-            <ul id="newsletter-list" class="mt-4 grid gap-3"></ul>
+            <p id="newsletter-status" class="text-sm text-slate-300" role="status"></p>
+            <p id="newsletter-return" hidden class="mt-3">
+              <a href="newsletter.html" class="inline-flex min-h-11 items-center text-sm text-sky-300 underline underline-offset-4 hover:text-sky-200">Return to Latest Newsletter</a>
+            </p>
+            <details class="mt-4 rounded-lg border border-white/10 bg-slate-900/40">
+              <summary class="cursor-pointer px-4 py-3 text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-sky-400/60">Browse Previous Newsletters</summary>
+              <div class="border-t border-white/10 px-4 py-4">
+                <label for="newsletter-search" class="block text-xs text-slate-300">Search titles and dates</label>
+                <input id="newsletter-search" type="search" enterkeyhint="search" placeholder="Search by title or date" class="mt-1 w-full rounded-md border border-white/15 bg-slate-900/40 px-3 py-2 text-sm text-white placeholder:text-slate-400 focus:border-sky-300/60 focus:outline-none focus:ring-2 focus:ring-sky-400/40" />
+                <div id="newsletter-browser" class="mt-4"></div>
+                <p id="newsletter-empty" hidden class="mt-3 text-sm text-slate-300"></p>
+              </div>
+            </details>
           </div>
           <article id="newsletter-imported" hidden class="newsletter-body"></article>
           <div id="newsletter-preserved">
@@ -271,10 +281,16 @@
       })();
       (function() {
         const preservedFile = '2025-12-14-new-jerusalem-city-church-of-god-news.md';
-        const list = document.getElementById('newsletter-list');
+        const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
         const status = document.getElementById('newsletter-status');
         const preserved = document.getElementById('newsletter-preserved');
         const imported = document.getElementById('newsletter-imported');
+        const browser = document.getElementById('newsletter-browser');
+        const empty = document.getElementById('newsletter-empty');
+        const search = document.getElementById('newsletter-search');
+        const returnLink = document.getElementById('newsletter-return');
+        let catalog = [];
+        let selectedName = '';
 
         function issueName(value) {
           return /^[a-z0-9]+(?:-[a-z0-9]+)*\.md$/.test(value || '') ? value : '';
@@ -287,11 +303,12 @@
         }
 
         function parseIssue(text) {
-          if (!text.startsWith('---\n')) return {};
-          const end = text.indexOf('\n---', 3);
+          const normalized = text.replace(/\r\n/g, '\n');
+          if (!normalized.startsWith('---\n')) return {};
+          const end = normalized.indexOf('\n---', 3);
           if (end === -1) return {};
           const meta = {};
-          text.slice(4, end).split('\n').forEach(function(line) {
+          normalized.slice(4, end).split('\n').forEach(function(line) {
             const idx = line.indexOf(':');
             if (idx === -1) return;
             const key = line.slice(0, idx).trim();
@@ -302,11 +319,99 @@
           return meta;
         }
 
-        function showImported(filename, body) {
+        function showImported(body) {
           preserved.hidden = true;
           imported.hidden = false;
           imported.innerHTML = body || '';
         }
+
+        function readableDate(iso) {
+          const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+          if (!match) return iso || '';
+          const month = months[Number(match[2]) - 1] || match[2];
+          return month + ' ' + Number(match[3]) + ', ' + match[1];
+        }
+
+        function matches(issue, query) {
+          if (!query) return true;
+          const haystack = [
+            issue.title || '',
+            issue.date || '',
+            readableDate(issue.date)
+          ].join(' ').toLowerCase();
+          return haystack.indexOf(query) !== -1;
+        }
+
+        function renderBrowser() {
+          const query = search.value.trim().toLowerCase();
+          const previous = catalog.filter(function(issue) {
+            return issue.filename !== selectedName && matches(issue, query);
+          });
+          browser.replaceChildren();
+          if (!previous.length) {
+            empty.hidden = false;
+            empty.textContent = query
+              ? 'No newsletters match that search.'
+              : 'No previous newsletters yet.';
+            return;
+          }
+          empty.hidden = true;
+          const years = new Map();
+          previous.forEach(function(issue) {
+            const match = /^(\d{4})-(\d{2})-\d{2}$/.exec(issue.date || '');
+            const year = match ? match[1] : 'Undated';
+            const month = match ? match[2] : '00';
+            if (!years.has(year)) years.set(year, new Map());
+            const yearMonths = years.get(year);
+            if (!yearMonths.has(month)) yearMonths.set(month, []);
+            yearMonths.get(month).push(issue);
+          });
+          Array.from(years.keys()).sort(function(a, b) { return b.localeCompare(a); }).forEach(function(year) {
+            const yearHeading = document.createElement('h2');
+            yearHeading.className = 'mt-4 text-sm font-semibold uppercase tracking-wide text-sky-300 first:mt-0';
+            yearHeading.textContent = year;
+            browser.appendChild(yearHeading);
+            Array.from(years.get(year).keys()).sort(function(a, b) { return b.localeCompare(a); }).forEach(function(month) {
+              const monthHeading = document.createElement('h3');
+              monthHeading.className = 'mt-3 text-xs font-semibold text-slate-300';
+              monthHeading.textContent = month === '00' ? 'Undated' : (months[Number(month) - 1] || month);
+              browser.appendChild(monthHeading);
+              const list = document.createElement('ul');
+              list.className = 'mt-2 grid gap-2';
+              years.get(year).get(month).forEach(function(issue) {
+                const item = document.createElement('li');
+                const link = document.createElement('a');
+                link.href = 'newsletter.html?issue=' + encodeURIComponent(issue.filename);
+                link.className = 'block rounded-md border border-white/10 px-3 py-3 text-sm text-slate-100 hover:border-white/25 hover:text-white';
+                link.textContent = readableDate(issue.date) + ' — ' + (issue.title || 'Newsletter');
+                item.appendChild(link);
+                list.appendChild(item);
+              });
+              browser.appendChild(list);
+            });
+          });
+        }
+
+        function showSelected(filename) {
+          selectedName = filename;
+          const latest = catalog[0] ? catalog[0].filename : '';
+          returnLink.hidden = !latest || filename === latest;
+          renderBrowser();
+          if (filename === preservedFile) {
+            showPreserved();
+            return Promise.resolve();
+          }
+          return fetch('newsletters/' + filename)
+            .then(function(response) {
+              if (!response.ok) throw new Error('issue');
+              return response.text();
+            })
+            .then(function(text) {
+              showImported(parseIssue(text).body || '');
+            });
+        }
+
+        search.addEventListener('input', renderBrowser);
 
         fetch('newsletters/index.json')
           .then(function(response) {
@@ -314,40 +419,26 @@
             return response.json();
           })
           .then(function(issues) {
-            if (!Array.isArray(issues) || !issues.length) {
+            catalog = (Array.isArray(issues) ? issues : []).filter(function(issue) {
+              issue.filename = issueName(issue.filename);
+              return issue.filename;
+            }).sort(function(a, b) {
+              return (b.date || '').localeCompare(a.date || '') || b.filename.localeCompare(a.filename);
+            });
+            if (!catalog.length) {
               status.textContent = 'No newsletters have been published yet.';
               showPreserved();
+              renderBrowser();
               return;
             }
             const requested = issueName(new URLSearchParams(window.location.search).get('issue'));
-            const selected = requested || issueName(issues[0].filename) || preservedFile;
-            issues.forEach(function(issue) {
-              const filename = issueName(issue.filename);
-              if (!filename) return;
-              const item = document.createElement('li');
-              const link = document.createElement('a');
-              link.href = 'newsletter.html?issue=' + encodeURIComponent(filename);
-              link.className = 'block rounded-lg border border-white/10 bg-slate-900/40 px-4 py-3 text-sm text-slate-100 hover:border-white/25';
-              if (filename === selected) link.setAttribute('aria-current', 'page');
-              link.textContent = (issue.date ? issue.date + ' — ' : '') + (issue.title || 'Newsletter');
-              item.appendChild(link);
-              list.appendChild(item);
-            });
-            if (selected === preservedFile) {
-              showPreserved();
-              return;
-            }
-            return fetch('newsletters/' + selected)
-              .then(function(response) {
-                if (!response.ok) throw new Error('issue');
-                return response.text();
-              })
-              .then(function(text) {
-                showImported(selected, parseIssue(text).body || '');
-              });
+            const known = catalog.some(function(issue) { return issue.filename === requested; });
+            if (requested && !known) status.textContent = 'That newsletter could not be found. Showing the latest issue.';
+            return showSelected(known ? requested : catalog[0].filename);
           })
           .catch(function() {
             status.textContent = 'The newsletter list could not be loaded. The December 14, 2025 issue is shown below.';
+            returnLink.hidden = true;
             showPreserved();
           });
       })();
