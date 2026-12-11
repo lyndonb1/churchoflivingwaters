@@ -1,185 +1,279 @@
-# New Jerusalem City of God - Church Without Walls
+# New Jerusalem City of God — Church Without Walls
 
-A beautiful, modern website for New Jerusalem City of God church community, featuring online worship integration, sermon streaming, and community engagement tools.
+The public website for New Jerusalem City of God is [https://njcogchurch.org](https://njcogchurch.org). Weekly newsletters are published by email. A secretary does not log in to a content system or open GitHub.
 
-**Authored by: Lyndon John Bethel**
+**Send an email. Your website updates automatically.**
 
-## 🌟 Features
+Authored by Lyndon John Bethel. The site is a static GitHub Pages project. This repository is the content store, the publishing history, and the automation that keeps the site current.
 
-- **Responsive Design**: Beautiful waterfall video background with modern UI using TailwindCSS
-- **Online Worship**: Direct Zoom integration for Sunday services at 11:00 AM EST
-- **Contact & Prayer**: Form for prayer requests and questions
-- **Sermon Archive**: Latest messages and teachings
-- **Donation System**: Support the ministry
-- **Mobile-Friendly**: Fully responsive design for all devices
+## Contents
 
-## 🚀 Live Website
+- [Project overview](#project-overview)
+- [Architecture](#architecture)
+- [Features](#features)
+- [GitHub Actions workflows](#github-actions-workflows)
+- [Security](#security)
+- [Operating costs](#operating-costs)
+- [Installation and configuration](#installation-and-configuration)
+- [Testing](#testing)
+- [Limitations](#limitations)
+- [Potential applications](#potential-applications)
+- [Local preview and site notes](#local-preview-and-site-notes)
 
-The website is deployed via GitHub Pages and can be accessed at:
-`https://churchoflivingwaters.github.io/churchoflivingwaters/`
+## Project overview
 
-## 📋 GitHub Pages Deployment Instructions
+The secretary writes the weekly newsletter in a normal email program and sends it to the church publishing mailbox. Nothing else is required for that issue to reach the website.
 
-### Initial Setup
+About once an hour, GitHub Actions signs in to that mailbox over IMAP, reads unread messages, and checks that the sender is allowed. Accepted messages become Markdown files under `newsletters/` and image files under `media/`. The same run rebuilds the archive index and the homepage preview. It commits those files and asks the publishing workflow to deploy the site.
 
-1. **Push your code to GitHub**:
-   ```bash
-   git add .
-   git commit -m "Initial commit - Church website"
-   git push origin main
+Readers then see the new issue in the newsletter archive and, when the newsletter contains a recognizable scripture or worship section, on the homepage. Older issues stay addressable. A correction email replaces an existing issue without changing its public address. Every accepted change remains in Git history.
+
+The rest of the site — the welcome message, service time, Zoom link, donation link, contact form, privacy page, and terms page — is ordinary static HTML edited in this repository. The mailbox does not change those pages except for the Latest Message preview, which is filled from the newest newsletter.
+
+## Architecture
+
+```mermaid
+flowchart TD
+  secretary[Secretary sends a newsletter email]
+  mailbox[Publishing mailbox]
+  schedule[Import workflow<br/>hourly at minute 15 UTC]
+  importer[scripts/import_newsletter.py]
+  files[newsletters/ media/<br/>index.json latest-message.json]
+  commit[Commit and push with GITHUB_TOKEN]
+  dispatch[workflow_dispatch of pages.yml]
+  pages[Publish website workflow]
+  site[GitHub Pages<br/>njcogchurch.org]
+  keepalive[Keep-alive workflow<br/>daily at 07:30 UTC]
+  quiet{Last commit on main<br/>is 45 days old or older?}
+  heartbeat[Commit .github/keep-alive.txt]
+  unchanged[Exit without changing the repository]
+
+  secretary --> mailbox
+  schedule --> mailbox
+  mailbox --> importer
+  importer --> files
+  files --> commit
+  commit --> dispatch
+  dispatch --> pages
+  pages --> site
+  keepalive --> quiet
+  quiet -->|Yes| heartbeat
+  quiet -->|No| unchanged
+  heartbeat -.->|Does not deploy the website| unchanged
+```
+
+The import job uses `BODY.PEEK[]`, so reading a message does not by itself mark it read. A message is marked read only on a later run, after its file or message id was already present on `main` at the start of that run. A failed push therefore leaves the message unread and eligible to be tried again.
+
+## Features
+
+### Email-driven content management
+
+An authorized person publishes by sending mail. The subject supplies the issue title and, when it contains a date, the publication date. The HTML body is what readers see. Forwarded mail from Outlook, Gmail, AOL, and Apple Mail is accepted: forwarding headers, client introductions, and client signatures such as "Sent from my iPhone" are removed. The pastor's signature and contact details that belong to the newsletter are kept.
+
+### Automated hourly newsletter retrieval via IMAP
+
+`.github/workflows/import-newsletter.yml` runs at minute 15 of every hour, UTC, and can also be started with **Run workflow**. It connects with IMAP over TLS on port 993 and searches the inbox for unread mail.
+
+### Authorized sender verification
+
+The `From` address must be on the allowlist in `scripts/import_newsletter.py`. The mailbox provider's own topmost `Authentication-Results` header must show SPF, DKIM, or DMARC passing for that same domain. A DMARC failure is rejected. A result for a different domain, a header added by the sender, and ARC results are ignored. Rejected mail stays unread.
+
+### Newsletter date detection and organization
+
+A date in the subject is the publication date. The importer accepts a month name with a day and year, a day before the month name, an optional weekday, and an ISO `YYYY-MM-DD` date. Impossible calendar dates are ignored. If the subject has no usable date, the message `Date` header is used. The file name is `{date}-{slug}.md`. The archive index is sorted by publication date, not by the time the email arrived. A forward sent on a later day refers to the same file.
+
+### HTML sanitization and image processing
+
+Newsletter HTML is parsed with an allowlist. Scripts, frames, embedded objects, forms, and external stylesheets are removed. Links may use `http`, `https`, or `mailto`, and they receive `rel="noopener noreferrer"`. CSS is reduced to a property allowlist, scoped under `.newsletter-content`, and rejected when a value contains `url(`, expressions, or other active content. Embedded images are stored by SHA-256 under `media/` when they are JPEG, PNG, GIF, or WebP and no larger than 20 MB. Remote images are kept only for `https` URLs. The newsletter is rendered inside its own container so its fonts, colors, tables, and alignment do not restyle the navigation, background, or footer. On a narrow screen, images shrink to the viewport.
+
+### Duplicate detection and newsletter corrections
+
+An ordinary repeat of an issue that already exists is skipped. The same is true of a message id that was already recorded.
+
+A correction is an authorized message whose subject starts with `CORRECTION:`, after any `Fwd:` or `Re:` prefix. The prefix is not part of the title. The matching issue is identified by publication date and normalized title. Its body and image references are replaced. The original date, file name, and `newsletter.html?issue=` address stay the same. The previous body remains available in Git history. Images are not deleted, because another issue may use the same file. A correction that does not match an existing issue is not published, and that message stays unread. A correction that was already applied is not applied again.
+
+### Searchable historical newsletter archive
+
+`newsletter.html` loads `newsletters/index.json`. The newest issue opens first. Previous issues are grouped by year and month. Readers can search titles and dates. Choosing an older issue updates the page address. A safe file-name pattern is required before that address is used. **Return to Latest Newsletter** comes back to the current issue. One preserved December 2025 issue is rendered from its stored HTML when its historical file name is selected.
+
+### Automatic homepage updates
+
+Importing or correcting an issue rebuilds `newsletters/latest-message.json` from the newest publication date. Importing an older issue does not replace a newer homepage preview. If the generated JSON is unchanged, the file is left untouched. A failure while writing the preview does not discard newsletters that were already saved.
+
+The homepage reads that file in the browser. Newsletter text is inserted with `textContent`. The link to the issue is built only when the file name matches the same safe pattern; otherwise the button opens the archive.
+
+### Weekly scripture and worship song extraction
+
+Scripture is taken from a section headed Sermon, Scripture, or Weekly Scripture. The first Bible reference in that section that has a quotation of at least a few words is used. Later references, including references in a prayer list, are not treated as the weekly scripture. A passage longer than 50 words is stored as a verbatim excerpt with an ellipsis and an excerpt flag. A translation is recorded only when the section names one, such as KJV or NIV.
+
+Song titles are taken from a section headed Hymns, Songs, Songs of Worship, Worship Songs, or Music. Titles keep their original spelling and order. Exact duplicates are removed. At most three titles are shown. They are plain text: they are not links, and the site does not invent a recording or video. Prayer lines, images, and announcements are not used as song titles.
+
+If scripture cannot be identified, the Weekly Scripture panel is omitted. If songs cannot be identified, Songs of Worship is omitted. The permanent welcome text and the Sunday Zoom link in `index.html` are not rewritten by this extraction.
+
+### Responsive desktop and mobile presentation
+
+The Latest Message area places scripture and songs side by side on a wide screen and stacks them on a small screen. The newsletter page isolates imported formatting from the site theme and lets wide images fit the screen. The static pages use Tailwind CSS from a CDN and Lucide icons.
+
+### Git-based content version history
+
+Each import that changes `newsletters/` or `media/` becomes a commit by `github-actions[bot]` with the message `Add newsletter issues from the mailbox`. Replacing a corrected issue updates that path. The prior version remains in the commit history. People can also commit site edits directly to `main`.
+
+### Automated website deployment
+
+`.github/workflows/pages.yml` uploads the repository root and deploys it with GitHub Pages. `.nojekyll` disables Jekyll processing. The `CNAME` file sets the public host to `njcogchurch.org`.
+
+### Repository inactivity protection through the 45-day keep-alive mechanism
+
+GitHub may disable scheduled workflows in a public repository after 60 days without repository activity. `.github/workflows/keep-alive.yml` runs once a day. It reads the date of the latest commit on `main`. If that commit is less than 45 days old, the job exits and changes nothing. A recent newsletter commit is enough to keep it quiet. At 45 days or more, it writes the current UTC time to `.github/keep-alive.txt`, commits that file as `github-actions[bot]`, and pushes to `main` with `GITHUB_TOKEN`. The push is never forced. If `main` moved, the job rebases once and checks the age again. A newer commit cancels the heartbeat. A second push failure stops the job and leaves `main` unchanged.
+
+This does not revive a workflow GitHub has already disabled. Someone would need to enable that workflow once from the Actions page. See [Limitations](#limitations) for what GitHub's documentation does and does not say about these commits.
+
+## GitHub Actions workflows
+
+All three workflows use the free `ubuntu-latest` runner and can be started manually with **Run workflow**.
+
+| Workflow | File | Schedule (UTC) | Permissions | What it does |
+| --- | --- | --- | --- | --- |
+| Import newsletter | `.github/workflows/import-newsletter.yml` | `15 * * * *` | `contents: write`, `actions: write` | Reads the mailbox, writes newsletter files, commits them, and deploys when something changed |
+| Publish website | `.github/workflows/pages.yml` | On every push to `main` by a person, and on manual dispatch | `contents: read`, `pages: write`, `id-token: write` | Uploads the repository and deploys GitHub Pages |
+| Keep scheduled workflows active | `.github/workflows/keep-alive.yml` | `30 7 * * *` | `contents: write` | Commits a heartbeat only after 45 quiet days |
+
+The import and keep-alive schedules use different minutes so they do not start together. Each workflow has its own concurrency group and does not cancel a run that is already in progress.
+
+### Why the importer dispatches publishing
+
+A push made with the workflow's `GITHUB_TOKEN` does not start other workflows that listen for `push`. GitHub also documents that those commits do not trigger a GitHub Pages build. The newsletter job therefore pushes with `GITHUB_TOKEN` and, only when that commit changed the tree, runs:
+
+```bash
+gh workflow run pages.yml --ref main
+```
+
+`workflow_dispatch` is one of the events that still creates a run when the caller uses `GITHUB_TOKEN`. The `actions: write` permission is what allows that dispatch. A direct push to `main` by a person still starts Publish website through its `push` trigger.
+
+### Why a heartbeat does not deploy the site
+
+The keep-alive job also pushes with `GITHUB_TOKEN`, so that push does not start Publish website and does not request a Pages build. The job never runs `gh workflow run`. Its only permission is `contents: write`, which is enough to push the heartbeat file and is not enough to dispatch another workflow. The heartbeat file is `.github/keep-alive.txt`. It is not part of the pages visitors read.
+
+## Security
+
+- **Authentication.** The mailbox connection uses IMAP over TLS. The password is the Actions secret `NEWSLETTER_IMAP_PASSWORD`. The importer does not print it. A rejected login is reported as "Purelymail rejected the mailbox login" without the provider's error text.
+- **Authorization.** Publication requires both an allowlisted `From` address and an aligned SPF, DKIM, or DMARC pass from the mailbox provider's own authentication header. Unauthorized mail and rejected corrections stay unread, so they are not silently dropped from review, and they are not published.
+- **Sanitization.** Imported HTML is filtered before it is stored. Event handlers, scripts, frames, external stylesheets, and unsafe URLs are removed. The homepage does not use `innerHTML` for newsletter-derived text. Issue addresses must match the file-name pattern before a link is built.
+- **Secrets.** The only repository secret this automation requires is the mailbox password. The host name and mailbox user are workflow environment values, not the password. Do not commit a password, a token, or a filled-in secret file.
+- **What this README does not publish.** Authorized sender addresses live in the importer source. They are not repeated here. The publishing mailbox address is set in the import workflow.
+
+The homepage preview includes the publication date, a scripture excerpt, song titles, and a link to the issue. It does not add prayer-list text or forwarding headers to the homepage.
+
+## Operating costs
+
+For a **public** repository, this design adds no website hosting bill and no automation bill:
+
+- GitHub Pages hosting for a public repository is included with GitHub Free.
+- GitHub-hosted Actions minutes for a public repository are included. The import job runs hourly. The keep-alive job runs daily and, on a quiet repository, only fetches history and prints the commit age. A heartbeat commit is at most one extra commit every 45 days.
+- There is no separate application server, database, or paid CMS account.
+
+These costs are separate from hosting and are paid to their own providers:
+
+- **Domain registration and DNS** for `njcogchurch.org`.
+- **The email mailbox** that receives the newsletters. This repository uses Purelymail. The hosting automation does not include that subscription.
+
+GitHub Pages still has product limits. A published site may not be larger than 1 GB. There is a soft bandwidth limit of 100 GB per month. A deployment that runs longer than 10 minutes times out. The documented soft limit of 10 builds per hour does not apply to a site published by a custom Actions workflow, which is how this repository publishes. GitHub Pages is not a service for payment-card handling or for a site whose purpose is online commerce. The donation button on this site links to PayPal; card details are not collected here.
+
+If the repository were made private, Actions minutes and Pages availability would follow the paid GitHub plan. The zero-automation-cost description above applies to the public repository.
+
+## Installation and configuration
+
+These steps adapt the same pattern for another organization. They describe this repository's layout; they are not a hosted service.
+
+1. Create a **public** GitHub repository and put the static site on `main`.
+2. Under **Settings → Pages**, set the source to **GitHub Actions**. The Publish website workflow deploys the site. A branch source alone will not publish commits that the import job pushes with `GITHUB_TOKEN`.
+3. Create a mailbox that supports IMAP over TLS. Put its password in a repository secret named `NEWSLETTER_IMAP_PASSWORD`. In `.github/workflows/import-newsletter.yml`, set the host and mailbox with placeholders of your own:
+
+   ```yaml
+   NEWSLETTER_IMAP_HOST: imap.example.com
+   NEWSLETTER_IMAP_USER: newsletter@example.org
+   NEWSLETTER_IMAP_PASSWORD: ${{ secrets.NEWSLETTER_IMAP_PASSWORD }}
    ```
 
-2. **Enable GitHub Pages**:
-   - Go to your repository on GitHub
-   - Navigate to **Settings** → **Pages**
-   - Under "Source", select **main** branch
-   - Select **/ (root)** as the folder
-   - Click **Save**
+4. Edit `AUTHORIZED_SENDERS` in `scripts/import_newsletter.py` so only the people who may publish are accepted. Leave the authentication checks in place.
+5. Point the domain's DNS at GitHub Pages and put the hostname in `CNAME`. Enable HTTPS in the Pages settings.
+6. Confirm the three workflow files are on `main`. Use **Run workflow** on Import newsletter to process the current unread mail, and on Publish website to deploy. Keep scheduled workflows active can be run the same way; on a repository with a recent commit it will exit without writing a file.
+7. If branch protection blocks `github-actions[bot]` from pushing to `main`, allow that push. The import job and the keep-alive job use the built-in `GITHUB_TOKEN`. No personal access token is required.
 
-3. **Wait for deployment**:
-   - GitHub will automatically build and deploy your site
-   - This usually takes 1-3 minutes
-   - You'll see a green checkmark when it's ready
+Python 3.12 is installed in the import job. The keep-alive job uses `python3` on the runner and the standard library only. Local checks use the standard library as well.
 
-4. **Access your site**:
-   - Your site will be live at: `https://[username].github.io/[repository-name]/`
-   - For this repo: `https://churchoflivingwaters.github.io/churchoflivingwaters/`
+## Testing
 
-### Custom Domain (Optional)
+Regression tests live beside the importer and do not connect to the mailbox.
 
-To use a custom domain like `www.newjerusalemcog.org`:
+```bash
+python -m unittest scripts.test_import_newsletter scripts.test_keep_alive
+```
 
-1. Add a `CNAME` file to the root with your domain name
-2. Configure DNS settings with your domain provider:
-   - Add a CNAME record pointing to `churchoflivingwaters.github.io`
-3. In GitHub Settings → Pages, enter your custom domain
-4. Enable "Enforce HTTPS" for security
+The current suite contains **45 tests**: 35 in `scripts/test_import_newsletter.py` and 10 in `scripts/test_keep_alive.py`.
 
-### DNS Configuration for Google Search Console
+The importer tests cover sender acceptance and rejection, DMARC failure, missing or forged authentication headers, read-state handling, HTML sanitization, preserved formatting for direct and forwarded mail, publication dates, duplicates, forwards, corrections, archive order, scripture and song extraction, and homepage preview behavior including an empty archive.
 
-**Note**: Added Google Search Console support through a DNS TXT record change. This allows Google to verify domain ownership and provide search analytics and indexing tools for the website.
+The keep-alive tests cover the inactivity thresholds at 0, 44, 45, 46, and 60 days, a boundary one second under 45 days, a recent newsletter commit, a quiet repository, a commit that arrives while a push is in progress, a rejected push, refusal of a force-push, and the workflow file's permissions.
 
-## 🛠️ Technology Stack
+A full run on the current archive collects all 45 tests. **44 pass.** `test_all_saved_newsletters_keep_real_scripture_and_song_lines` fails because it expects seven saved newsletter files and the archive now contains nine, after later mailbox imports. The other assertions in that test still check the scripture and song lines of the issues they name. Updating the expected count is a test change; it was not changed as part of this documentation.
 
-- **HTML5**: Semantic markup
-- **TailwindCSS**: Utility-first CSS framework (via CDN)
-- **Lucide Icons**: Beautiful icon system
-- **Vanilla JavaScript**: For interactive elements
+## Limitations
 
-## 📁 Project Structure
+- **Scheduled runs can start late.** GitHub's `schedule` event is best-effort. During busy periods a job can start after its cron minute. The import schedule requests minute 15 of each hour. The keep-alive schedule requests 07:30 UTC. Neither is a promise that work begins at that exact second.
+- **The 60-day inactivity rule is only partly specified.** GitHub's documentation says that in a public repository, scheduled workflows are disabled when no repository activity has occurred for 60 days. It does not define "repository activity," and it does not say that a commit pushed with `GITHUB_TOKEN` resets that timer. This repository records a heartbeat before that window, but that behavior is not an official guarantee. A workflow that GitHub has already disabled will not run again until someone enables it.
+- **Pages and Actions limits still apply.** See [Operating costs](#operating-costs). A public Actions minute allowance is not a promise about schedule punctuality or about bandwidth above GitHub's soft limits.
+- **Extraction is conservative.** Scripture and songs appear on the homepage only when a recognized section heading identifies them. The importer does not call a Bible service and does not invent a missing passage or title.
+- **Only unread mail is considered.** Mail that is already marked read is outside the import search.
+- **The static pages are not edited by email.** Service time, the Zoom link, donations, and the welcome text change only when those HTML files change in Git.
+
+## Potential applications
+
+The useful idea is small on purpose. A person who already knows how to send email can update a public page, and Git keeps the history.
+
+The same shape — an allowlisted sender, an IMAP mailbox, a sanitizing importer, a commit on `main`, and a Pages deploy — can publish:
+
+- church or parish newsletters and weekly readings
+- nonprofit announcements and volunteer notes
+- homeowners association notices
+- club minutes and event bulletins
+- community bulletins for a neighborhood or civic group
+- a simple news page for a small business whose site is otherwise static
+
+Each organization would choose its own allowlist, mailbox, and section headings. GitHub Pages is a poor fit for checkout, accounts, or card payments, so a business site built this way should keep transactions on a provider built for them and use the mailbox for announcements.
+
+**Send an email. Your website updates automatically.**
+
+## Local preview and site notes
+
+Preview the static site from the repository root:
+
+```bash
+python -m http.server 8000
+```
+
+Then open `http://127.0.0.1:8000`.
+
+Sunday worship on the current homepage is at 11:00 AM EST via Zoom: [https://us02web.zoom.us/j/89889438665](https://us02web.zoom.us/j/89889438665). Donations use the PayPal link labeled **DONATE HERE** on the site. Domain ownership for Google Search Console was verified with a DNS TXT record.
+
+The pages are HTML, Tailwind CSS from a CDN, Lucide icons, and a small amount of JavaScript. Newsletter issues live in `newsletters/`. Images extracted from those messages live in `media/`.
 
 ```
 churchoflivingwaters/
-├── index.html          # Main website file
-├── .nojekyll          # Disables Jekyll processing on GitHub Pages
-└── README.md          # This file
+├── index.html
+├── newsletter.html
+├── newsletters/
+├── media/
+├── scripts/import_newsletter.py
+├── scripts/keep_alive.py
+├── .github/workflows/
+├── CNAME
+├── .nojekyll
+└── README.md
 ```
 
-## 🔧 Local Development
-
-To preview the website locally:
-
-1. **Simple HTTP Server (Python)**:
-   ```bash
-   python -m http.server 8000
-   ```
-   Then visit `http://localhost:8000`
-
-2. **Live Server (VS Code Extension)**:
-   - Install the "Live Server" extension
-   - Right-click `index.html` → "Open with Live Server"
-
-## 📝 Updating Content
-
-### Change Service Time
-Edit the Zoom link and time references in `index.html`:
-```html
-<a href="https://us02web.zoom.us/j/82429920651" target="_blank">
-  Join n Zoom Sunday at 11 AM EST
-</a>
-```
-
-### Update About Section
-Modify the content in the `#about` section of `index.html`
-
-### Add Sermons
-Update the sermons section with new video embeds or links
-
-## 🎯 Roadmap & Tasks
-
-View all project tasks and progress in the Archon project management system:
-- Configure GitHub Pages Deployment
-- Implement Functional Contact Form
-- Add Mobile Menu Functionality
-- Integrate Donation Payment System
-- Set Up Sermon Video Hosting
-- Optimize Performance and SEO
-- Add Analytics Tracking
-- Create Events Calendar System
-
-## 🙏 Support
-
-To support this ministry:
-- Visit the website and click "DONATE HERE"
-- Donations are tax-deductible
-- All funds go directly to ministry outreach
-
-## 📧 Contact
-
-- **Zoom Worship**: https://us02web.zoom.us/j/82429920651
-- **Meeting ID**: 824 2992 0651
-- **Time**: Sundays at 11:00 AM EST
-
-## 📄 License
-
-This project is licensed under the **MIT License**.
-
-See the `LICENSE` file for full license text.
+This project is licensed under the MIT License. See `LICENSE`.
 
 ---
 
-*"YOU ARE THE TEMPLE OF THE MOST HIGH GOD AND GOD DWELLS IN YOU!" - 1 Corinthians 3:16*
-
-## 📝 Commit History
-
-### December 16, 2025
-- **19:51:27** - Added a Donate here button to the newsletter.html page
-- **19:43:28** - Adding a newsletter entry
-
-### December 14, 2025
-- **20:44:49** - Merge remote changes with local updates
-- **20:39:55** - Change Zoom meeting link and meeting ID
-
-### December 11, 2025
-- **01:21:07** - Update .pages.yml (via Pages CMS)
-- **00:16:25** - Additional edits
-
-### December 8, 2025
-- **20:57:38** - clarity tracking code
-- **20:45:24** - PJB edits
-- **20:32:01** - changing the google tag code
-- **20:23:44** - Added Google Tag
-- **19:26:25** - changing sections2
-- **18:40:10** - adding newsletter section
-- **18:34:38** - changes to latest message section
-- **17:30:41** - changes
-
-### November 24, 2025
-- **23:59:56** - 3rd set of text edits
-- **22:09:26** - Merge branch 'main' - pages.yml was created by cms code
-- **22:08:46** - removed unnessary cmsjson file
-- **08:22:42** - Create media/.gitkeep (via Pages CMS)
-- **08:22:07** - Update .pages.yml (via Pages CMS)
-- **08:17:16** - pagescms addition
-
-### Earlier Commits
-- Final Site Polish (45 minutes) - Added centered logo, reinforced bolding, uniform hero spacing, matched button colors
-- CMS Configuration Addition (5 minutes) - Added `pagescms.json` for CMS integration
-- DNS Configuration - Added Google Search Console support through DNS TXT record change for domain verification and search analytics
-- Added standalone privacy and terms pages with footer links
-- Add SEO & GEO metadata across site variants
-- Update hero CTAs and add design variants
-- Fix responsive title layout
-- Add local preview scripts and page sync documentation
-- Replace background video with local video file
-- Initial commit - Church website ready for GitHub Pages deployment
+*"YOU ARE THE TEMPLE OF THE MOST HIGH GOD AND GOD DWELLS IN YOU!" — 1 Corinthians 3:16*
