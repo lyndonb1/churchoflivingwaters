@@ -216,7 +216,7 @@ The importer tests cover sender acceptance and rejection, DMARC failure, missing
 
 The keep-alive tests cover the inactivity thresholds at 0, 44, 45, 46, and 60 days, a boundary one second under 45 days, a recent newsletter commit, a quiet repository, a commit that arrives while a push is in progress, a rejected push, refusal of a force-push, and the workflow file's permissions.
 
-A full run on the current archive collects all 45 tests. **44 pass.** `test_all_saved_newsletters_keep_real_scripture_and_song_lines` fails because it expects seven saved newsletter files and the archive now contains nine, after later mailbox imports. The other assertions in that test still check the scripture and song lines of the issues they name. Updating the expected count is a test change; it was not changed as part of this documentation.
+A full run on the current archive collects all 45 tests, and all 45 pass. `test_all_saved_newsletters_keep_real_scripture_and_song_lines` checks scripture and worship songs for seven known issues. Newsletters added by later imports do not fail that test, and a missing known issue still does.
 
 ## Limitations
 

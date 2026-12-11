@@ -18,10 +18,12 @@ class NewsletterImportTests(unittest.TestCase):
             importer.NEWSLETTERS,
             importer.MEDIA,
             importer.INDEX_FILE,
+            importer.LATEST_MESSAGE_FILE,
         )
         importer.NEWSLETTERS = root / "newsletters"
         importer.MEDIA = root / "media"
         importer.INDEX_FILE = importer.NEWSLETTERS / "index.json"
+        importer.LATEST_MESSAGE_FILE = importer.NEWSLETTERS / "latest-message.json"
         importer.NEWSLETTERS.mkdir()
         importer.MEDIA.mkdir()
 
@@ -30,6 +32,7 @@ class NewsletterImportTests(unittest.TestCase):
             importer.NEWSLETTERS,
             importer.MEDIA,
             importer.INDEX_FILE,
+            importer.LATEST_MESSAGE_FILE,
         ) = self.original
         self.temp.cleanup()
 
@@ -668,7 +671,9 @@ class NewsletterImportTests(unittest.TestCase):
                 ],
             ),
         }
-        self.assertEqual(len(list((importer.ROOT / "newsletters").glob("*.md"))), 7)
+        saved = {path.name for path in (importer.ROOT / "newsletters").glob("*.md")}
+        missing = sorted(set(expected) - saved)
+        self.assertEqual(missing, [])
         for filename, (reference, excerpt, opening, songs) in expected.items():
             body = importer.read_issue_body(importer.ROOT / "newsletters" / filename)
             scripture, found = importer.extract_homepage_preview(body)
