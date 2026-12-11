@@ -1,0 +1,43 @@
+
+name: Import newsletter
+
+on:
+  schedule:
+    - cron: "15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: newsletter-import
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the site
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Read the mailbox and write newsletter files
+        env:
+          NEWSLETTER_IMAP_HOST: imap.purelymail.com
+          NEWSLETTER_IMAP_USER: newsletter@njcogchurch.org
+          NEWSLETTER_IMAP_PASSWORD: ${{ secrets.NEWSLETTER_IMAP_PASSWORD }}
+        run: python scripts/import_newsletter.py
+
+      - name: Commit new issues
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -- newsletters media
+          git diff --cached --quiet && exit 0
+          git commit -m "Add newsletter issues from the mailbox"
+          git push
