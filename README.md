@@ -26,7 +26,7 @@ The secretary writes the weekly newsletter in a normal email program and sends i
 
 About once an hour, GitHub Actions signs in to that mailbox over IMAP, reads unread messages, and checks that the sender is allowed. Accepted messages become Markdown files under `newsletters/` and image files under `media/`. The same run rebuilds the archive index and the homepage preview. It commits those files and asks the publishing workflow to deploy the site.
 
-Readers then see the new issue in the newsletter archive and, when the newsletter contains a recognizable scripture or worship section, on the homepage. Older issues stay addressable. A correction email replaces an existing issue without changing its public address. Every accepted change remains in Git history.
+Readers then see the new issue in the newsletter archive and, when the newsletter contains a recognizable scripture or worship section, on the homepage. Older issues stay addressable. A correction email replaces an existing issue without changing its public address. A deletion email removes an issue from the archive while leaving it recoverable from Git history. Every accepted change remains in Git history.
 
 The rest of the site — the welcome message, service time, Zoom link, donation link, contact form, privacy page, and terms page — is ordinary static HTML edited in this repository. The mailbox does not change those pages except for the Latest Message preview, which is filled from the newest newsletter.
 
@@ -62,7 +62,7 @@ flowchart TD
   heartbeat -.->|Does not deploy the website| unchanged
 ```
 
-The import job uses `BODY.PEEK[]`, so reading a message does not by itself mark it read. A message is marked read only on a later run, after its file or message id was already present on `main` at the start of that run. A failed push therefore leaves the message unread and eligible to be tried again.
+The import job uses `BODY.PEEK[]`, so reading a message does not by itself mark it read. A message is marked read only on a later run, after its file, newsletter message id, or recorded deletion message id was already present on `main` at the start of that run. A failed push therefore leaves the message unread and eligible to be tried again.
 
 ## Features
 
@@ -86,11 +86,21 @@ A date in the subject is the publication date. The importer accepts a month name
 
 Newsletter HTML is parsed with an allowlist. Scripts, frames, embedded objects, forms, and external stylesheets are removed. Links may use `http`, `https`, or `mailto`, and they receive `rel="noopener noreferrer"`. CSS is reduced to a property allowlist, scoped under `.newsletter-content`, and rejected when a value contains `url(`, expressions, or other active content. Embedded images are stored by SHA-256 under `media/` when they are JPEG, PNG, GIF, or WebP and no larger than 20 MB. Remote images are kept only for `https` URLs. The newsletter is rendered inside its own container so its fonts, colors, tables, and alignment do not restyle the navigation, background, or footer. On a narrow screen, images shrink to the viewport.
 
-### Duplicate detection and newsletter corrections
+### Duplicate detection, newsletter corrections, and deletions
 
 An ordinary repeat of an issue that already exists is skipped. The same is true of a message id that was already recorded.
 
 A correction is an authorized message whose subject starts with `CORRECTION:`, after any `Fwd:` or `Re:` prefix. The prefix is not part of the title. The matching issue is identified by publication date and normalized title. Its body and image references are replaced. The original date, file name, and `newsletter.html?issue=` address stay the same. The previous body remains available in Git history. Images are not deleted, because another issue may use the same file. A correction that does not match an existing issue is not published, and that message stays unread. A correction that was already applied is not applied again.
+
+A deletion is an authorized message whose subject starts with `DELETE:`, after any `Fwd:` or `Re:` prefix. The prefix is not part of the title. The matching issue is identified by publication date and normalized title. The subject must contain an explicit valid publication date; the email's sent date is never used as a fallback. Exactly one matching newsletter is required. If none match, or more than one match, nothing is deleted and the message stays unread. An empty body is allowed. The matching Markdown file is removed from `newsletters/`, then `index.json` and `latest-message.json` are rebuilt. Embedded images under `media/` are left in place, because another issue may still reference them. The deleted file remains recoverable from Git history. The deletion message id is recorded in `newsletters/deleted-message-ids.json` so the same request is not applied twice and can be marked read only after that record is on `main`.
+
+Example:
+
+```text
+Subject: DELETE: New-Jerusalem-Church-of-God NEWS -- Sunday, NOVEMBER 1, 2026
+```
+
+To recover a deleted newsletter, restore the Markdown file from an earlier commit (for example with `git checkout <commit> -- newsletters/<filename>.md`), then rebuild the archive index locally with `python scripts/import_newsletter.py --rebuild-index`, or let the next successful import rebuild it.
 
 ### Searchable historical newsletter archive
 
@@ -98,7 +108,7 @@ A correction is an authorized message whose subject starts with `CORRECTION:`, a
 
 ### Automatic homepage updates
 
-Importing or correcting an issue rebuilds `newsletters/latest-message.json` from the newest publication date. Importing an older issue does not replace a newer homepage preview. If the generated JSON is unchanged, the file is left untouched. A failure while writing the preview does not discard newsletters that were already saved.
+Importing, correcting, or deleting an issue rebuilds `newsletters/latest-message.json` from the newest publication date. Importing or correcting an older issue does not replace a newer homepage preview. Deleting the newest issue promotes the next newest, including its scripture and worship songs. Deleting the last remaining issue writes empty homepage metadata so the dynamic preview stays hidden. If the generated JSON is unchanged, the file is left untouched. A failure while writing the preview does not discard newsletters that were already saved.
 
 The homepage reads that file in the browser. Newsletter text is inserted with `textContent`. The link to the issue is built only when the file name matches the same safe pattern; otherwise the button opens the archive.
 
@@ -116,7 +126,7 @@ The Latest Message area places scripture and songs side by side on a wide screen
 
 ### Git-based content version history
 
-Each import that changes `newsletters/` or `media/` becomes a commit by `github-actions[bot]` with the message `Add newsletter issues from the mailbox`. Replacing a corrected issue updates that path. The prior version remains in the commit history. People can also commit site edits directly to `main`.
+Each import that changes `newsletters/` or `media/` becomes a commit by `github-actions[bot]` with the message `Add newsletter issues from the mailbox`. Replacing a corrected issue updates that path. Deleting an issue removes that Markdown file in the same commit. The prior version remains in the commit history and can be restored from Git. People can also commit site edits directly to `main`.
 
 ### Automated website deployment
 
@@ -157,7 +167,7 @@ The keep-alive job also pushes with `GITHUB_TOKEN`, so that push does not start 
 ## Security
 
 - **Authentication.** The mailbox connection uses IMAP over TLS. The password is the Actions secret `NEWSLETTER_IMAP_PASSWORD`. The importer does not print it. A rejected login is reported as "Purelymail rejected the mailbox login" without the provider's error text.
-- **Authorization.** Publication requires both an allowlisted `From` address and an aligned SPF, DKIM, or DMARC pass from the mailbox provider's own authentication header. Unauthorized mail and rejected corrections stay unread, so they are not silently dropped from review, and they are not published.
+- **Authorization.** Publication requires both an allowlisted `From` address and an aligned SPF, DKIM, or DMARC pass from the mailbox provider's own authentication header. Unauthorized mail, rejected corrections, and rejected deletions stay unread, so they are not silently dropped from review, and they are not published or removed.
 - **Sanitization.** Imported HTML is filtered before it is stored. Event handlers, scripts, frames, external stylesheets, and unsafe URLs are removed. The homepage does not use `innerHTML` for newsletter-derived text. Issue addresses must match the file-name pattern before a link is built.
 - **Secrets.** The only repository secret this automation requires is the mailbox password. The host name and mailbox user are workflow environment values, not the password. Do not commit a password, a token, or a filled-in secret file.
 - **What this README does not publish.** Authorized sender addresses live in the importer source. They are not repeated here. The publishing mailbox address is set in the import workflow.
@@ -210,13 +220,13 @@ Regression tests live beside the importer and do not connect to the mailbox.
 python -m unittest scripts.test_import_newsletter scripts.test_keep_alive
 ```
 
-The current suite contains **45 tests**: 35 in `scripts/test_import_newsletter.py` and 10 in `scripts/test_keep_alive.py`.
+The current suite contains **56 tests**: 46 in `scripts/test_import_newsletter.py` and 10 in `scripts/test_keep_alive.py`.
 
-The importer tests cover sender acceptance and rejection, DMARC failure, missing or forged authentication headers, read-state handling, HTML sanitization, preserved formatting for direct and forwarded mail, publication dates, duplicates, forwards, corrections, archive order, scripture and song extraction, and homepage preview behavior including an empty archive.
+The importer tests cover sender acceptance and rejection, DMARC failure, missing or forged authentication headers, read-state handling, HTML sanitization, preserved formatting for direct and forwarded mail, publication dates, duplicates, forwards, corrections, deletions (authorized, unauthorized, missing, ambiguous, duplicate, forwarded, missing date, empty body, latest, older, and final issue), archive order, scripture and song extraction, and homepage preview behavior including an empty archive.
 
 The keep-alive tests cover the inactivity thresholds at 0, 44, 45, 46, and 60 days, a boundary one second under 45 days, a recent newsletter commit, a quiet repository, a commit that arrives while a push is in progress, a rejected push, refusal of a force-push, and the workflow file's permissions.
 
-A full run on the current archive collects all 45 tests, and all 45 pass. `test_all_saved_newsletters_keep_real_scripture_and_song_lines` checks scripture and worship songs for seven known issues. Newsletters added by later imports do not fail that test, and a missing known issue still does.
+A full run on the current archive collects all 56 tests, and all 56 pass. `test_all_saved_newsletters_keep_real_scripture_and_song_lines` checks scripture and worship songs for seven known issues. Newsletters added by later imports do not fail that test, and a missing known issue still does.
 
 ## Limitations
 

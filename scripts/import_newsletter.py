@@ -886,6 +886,7 @@ _WEEKDAY_PATTERN = (
 )
 _PREFIX_RE = re.compile(r"^(?:\s*(?:fwd?|re)\s*:\s*)+", re.IGNORECASE)
 _CORRECTION_RE = re.compile(r"^correction\s*:\s*", re.IGNORECASE)
+_DELETE_RE = re.compile(r"^delete\s*:\s*", re.IGNORECASE)
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 _NAMED_DATE_RE = re.compile(
     rf"(?:{_WEEKDAY_PATTERN}\s*,?\s+)?"
@@ -918,22 +919,36 @@ def is_correction(subject):
     return _CORRECTION_RE.match(text) is not None
 
 
+def is_delete(subject):
+    text = _PREFIX_RE.sub("", subject or "").strip()
+    return _DELETE_RE.match(text) is not None
+
+
 def prepare_subject(subject):
     text = _PREFIX_RE.sub("", subject or "").strip()
     text = _CORRECTION_RE.sub("", text, count=1)
+    text = _DELETE_RE.sub("", text, count=1)
     return _URL_RE.sub(" ", text)
 
 
-def import_plan(subject, message_id, known_ids, destination):
+def import_plan(subject, message_id, known_ids, destination, match_count=None):
     """Decide what to do with one authenticated message.
 
-    A correction replaces the matching newsletter. An ordinary repeat
-    is skipped. A correction with no matching file is rejected and
-    must stay unread. A message id that was already saved is skipped
-    so the same correction is not applied twice.
+    A correction replaces the matching newsletter. A deletion removes
+    exactly one matching newsletter. An ordinary repeat is skipped. A
+    correction or deletion with no matching file is rejected and must
+    stay unread. An ambiguous deletion is also rejected. A message id
+    that was already saved or recorded for a deletion is skipped so the
+    same command is not applied twice.
     """
     if message_id in known_ids:
         return "skip"
+    if is_delete(subject):
+        if match_count is None:
+            match_count = 1 if destination.exists() else 0
+        if match_count == 1:
+            return "delete"
+        return "reject"
     if is_correction(subject):
         return "correct" if destination.exists() else "reject"
     if destination.exists():
@@ -978,11 +993,23 @@ def sent_date(message):
         return datetime.now(timezone.utc).date().isoformat()
 
 
-def get_issue_date(message):
-    subject = str(message.get("Subject") or "")
+def publication_date_from_subject(subject):
+    """Return an ISO publication date from the subject, or None.
+
+    Deletion requires an explicit valid date in the subject and must
+    never fall back to the email's sent date.
+    """
     found, _span = find_publication_date(prepare_subject(subject))
     if found:
         return found.isoformat()
+    return None
+
+
+def get_issue_date(message):
+    subject = str(message.get("Subject") or "")
+    found = publication_date_from_subject(subject)
+    if found:
+        return found
     return sent_date(message)
 
 
@@ -1105,10 +1132,42 @@ def should_mark_seen(filename, message_id, committed_files, committed_ids):
     """A message is marked read only after its file was already on main.
 
     The snapshot is taken before this run writes anything, so a file
-    saved during the current run cannot be marked read before the
-    workflow pushes it.
+    saved or deleted during the current run cannot be marked read
+    before the workflow pushes it. Deletion message ids are recorded
+    in deleted-message-ids.json so they remain known after the
+    newsletter file is removed.
     """
     return filename in committed_files or message_id in committed_ids
+
+
+def deleted_message_ids_file():
+    return NEWSLETTERS / "deleted-message-ids.json"
+
+
+def load_deleted_message_ids():
+    path = deleted_message_ids_file()
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [item for item in data if isinstance(item, str) and item]
+
+
+def record_deleted_message_id(message_id):
+    """Remember a deletion so it can be acknowledged after the push."""
+    if not message_id:
+        return
+    ids = load_deleted_message_ids()
+    if message_id not in ids:
+        ids.append(message_id)
+    deleted_message_ids_file().write_text(
+        json.dumps(ids, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
 
 
 def existing_message_ids():
@@ -1123,7 +1182,34 @@ def existing_message_ids():
             if item:
                 ids.add(item)
 
+    ids.update(load_deleted_message_ids())
     return ids
+
+
+def matching_newsletters(date, title):
+    """Return newsletter paths that match one publication date and title.
+
+    Deletion requires exactly one match. Matching uses the publication
+    date plus either the expected file name or the same normalized
+    title slug stored in front matter.
+    """
+    if not date or not title:
+        return []
+    expected = f"{date}-{slugify(title)}.md"
+    slug = slugify(title)
+    matches = []
+    seen = set()
+    for path in sorted(NEWSLETTERS.glob("*.md")):
+        metadata = read_metadata(path)
+        if metadata.get("date") != date:
+            continue
+        meta_title = metadata.get("title") or ""
+        if path.name == expected or slugify(meta_title) == slug:
+            if path.resolve() in seen:
+                continue
+            seen.add(path.resolve())
+            matches.append(path)
+    return matches
 
 
 def save_images(message):
@@ -1214,6 +1300,18 @@ def save_newsletter(message, message_id, destination):
     )
 
     destination.write_text(content, encoding="utf-8")
+
+
+def delete_newsletter(destination, message_id):
+    """Remove one newsletter file and record the deletion message id.
+
+    Embedded images under media/ are left in place because other
+    issues may still reference them. The deleted Markdown remains
+    recoverable from Git history after the workflow commits.
+    """
+    if destination.exists():
+        destination.unlink()
+    record_deleted_message_id(message_id)
 
 
 # ==========================================
@@ -1702,29 +1800,70 @@ def main():
                 continue
 
             message_id = get_message_id(message, raw)
-            title = newsletter_title(str(message.get("Subject") or ""))
-            date = get_issue_date(message)
-            filename, destination = unique_destination(
-                date, title, message_id
-            )
+            subject = str(message.get("Subject") or "")
+            title = newsletter_title(subject)
+
+            if is_delete(subject):
+                date = publication_date_from_subject(subject)
+                if date is None:
+                    print(
+                        "Rejected deletion with no publication "
+                        "date in the subject."
+                    )
+                    skipped += 1
+                    continue
+                matches = matching_newsletters(date, title)
+                if len(matches) > 1:
+                    names = ", ".join(path.name for path in matches)
+                    print(
+                        "Rejected ambiguous deletion matching "
+                        f"{len(matches)} newsletters: {names}"
+                    )
+                    skipped += 1
+                    continue
+                if matches:
+                    destination = matches[0]
+                    filename = destination.name
+                else:
+                    filename, destination = unique_destination(
+                        date, title, message_id
+                    )
+                match_count = len(matches)
+            else:
+                date = get_issue_date(message)
+                filename, destination = unique_destination(
+                    date, title, message_id
+                )
+                match_count = None
 
             plan = import_plan(
-                str(message.get("Subject") or ""),
+                subject,
                 message_id,
                 known_ids,
                 destination,
+                match_count=match_count,
             )
 
             if plan == "reject":
-                print(f"Rejected correction with no matching newsletter: {filename}")
+                if is_delete(subject):
+                    print(
+                        "Rejected deletion with no matching "
+                        f"newsletter: {filename}"
+                    )
+                else:
+                    print(
+                        "Rejected correction with no matching "
+                        f"newsletter: {filename}"
+                    )
                 skipped += 1
                 continue
 
             if plan == "skip":
                 # Only acknowledge issues that were already
                 # present when this workflow checked out main.
-                # A message saved during this run stays unread
-                # until a later run sees the committed file.
+                # A message saved or deleted during this run
+                # stays unread until a later run sees the
+                # committed file or recorded deletion id.
                 if should_mark_seen(
                     filename, message_id, committed_files, committed_ids
                 ):
@@ -1732,6 +1871,15 @@ def main():
 
                 print("Skipped existing newsletter.")
                 skipped += 1
+                continue
+
+            if plan == "delete":
+                delete_newsletter(destination, message_id)
+                known_ids.add(message_id)
+                imported += 1
+                print(f"Deleted newsletter: {filename}")
+                # Leave deletion messages unread until the
+                # next run confirms the recorded id is on main.
                 continue
 
             save_newsletter(

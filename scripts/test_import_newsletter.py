@@ -565,6 +565,279 @@ class NewsletterImportTests(unittest.TestCase):
         self.assertEqual(sender, "stranger@example.com")
         self.assertEqual(reason, "unauthorized sender")
 
+    def test_authorized_deletion_removes_the_matching_newsletter(self):
+        subject = (
+            "New-Jerusalem-Church-of-God NEWS -- Sunday, NOVEMBER 1, 2026 "
+            "-- https://njcogchurch.org/"
+        )
+        delete_subject = "DELETE: " + subject
+        title = importer.newsletter_title(subject)
+        date = "2026-11-01"
+        self.assertEqual(importer.newsletter_title(delete_subject), title)
+        self.assertTrue(importer.is_delete(delete_subject))
+        self.assertTrue(importer.is_delete("delete: " + subject))
+        self.assertFalse(importer.is_correction(delete_subject))
+        filename, destination = importer.unique_destination(date, title, "<original@church>")
+        original = self.message_with_subject(subject, message_id="<original@church>")
+        importer.save_newsletter(original, "<original@church>", destination)
+        kept = importer.MEDIA / "kept-from-another-issue.png"
+        kept.write_bytes(b"keep")
+        self.assertEqual(
+            importer.import_plan(delete_subject, "<delete@church>", set(), destination),
+            "delete",
+        )
+        importer.delete_newsletter(destination, "<delete@church>")
+        self.assertFalse(destination.exists())
+        self.assertTrue(kept.exists())
+        self.assertIn("<delete@church>", importer.load_deleted_message_ids())
+        self.assertIn("<delete@church>", importer.existing_message_ids())
+        importer.rebuild_index()
+        issues = importer.json.loads(importer.INDEX_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(issues, [])
+        self.assertEqual(
+            importer.import_plan(delete_subject, "<delete@church>", importer.existing_message_ids(), destination),
+            "skip",
+        )
+        self.assertTrue(
+            importer.should_mark_seen(
+                filename,
+                "<delete@church>",
+                set(),
+                {"<delete@church>"},
+            )
+        )
+        self.assertFalse(
+            importer.should_mark_seen(
+                filename,
+                "<delete@church>",
+                set(),
+                set(),
+            )
+        )
+
+    def test_unauthorized_deletion_is_rejected(self):
+        message, _raw = self.message(
+            "stranger@example.com",
+            "mx.purelymail.com; dmarc=pass header.from=example.com",
+        )
+        message.replace_header(
+            "Subject",
+            "DELETE: News -- November 1, 2026",
+        )
+        allowed, sender, reason = importer.sender_check(message)
+        self.assertFalse(allowed)
+        self.assertEqual(sender, "stranger@example.com")
+        self.assertEqual(reason, "unauthorized sender")
+        self.assertTrue(importer.is_delete(str(message.get("Subject") or "")))
+
+    def test_deletion_without_a_matching_newsletter_is_rejected(self):
+        subject = "DELETE: News -- November 1, 2026"
+        _filename, destination = importer.unique_destination(
+            "2026-11-01", importer.newsletter_title(subject), "<missing@church>"
+        )
+        self.assertFalse(destination.exists())
+        self.assertEqual(
+            importer.import_plan(subject, "<missing@church>", set(), destination),
+            "reject",
+        )
+        self.assertFalse(destination.exists())
+        self.assertEqual(importer.load_deleted_message_ids(), [])
+
+    def test_ambiguous_deletion_is_rejected(self):
+        first = importer.NEWSLETTERS / "2026-11-01-news.md"
+        second = importer.NEWSLETTERS / "2026-11-01-news-copy.md"
+        first.write_text(
+            '---\ntitle: "News"\ndate: "2026-11-01"\nbody: "<p>First</p>"\n---\n',
+            encoding="utf-8",
+        )
+        second.write_text(
+            '---\ntitle: "News"\ndate: "2026-11-01"\nbody: "<p>Second</p>"\n---\n',
+            encoding="utf-8",
+        )
+        matches = importer.matching_newsletters("2026-11-01", "News")
+        self.assertEqual(len(matches), 2)
+        subject = "DELETE: News -- November 1, 2026"
+        self.assertEqual(
+            importer.import_plan(
+                subject, "<ambiguous@church>", set(), first, match_count=len(matches)
+            ),
+            "reject",
+        )
+        self.assertTrue(first.exists())
+        self.assertTrue(second.exists())
+
+    def test_duplicate_deletion_request_is_idempotent(self):
+        subject = "News -- November 1, 2026"
+        delete_subject = "DELETE: " + subject
+        title = importer.newsletter_title(subject)
+        filename, destination = importer.unique_destination(
+            "2026-11-01", title, "<original@church>"
+        )
+        destination.write_text(
+            '---\ntitle: "News"\ndate: "2026-11-01"\nbody: "<p>Keep me once</p>"\n---\n',
+            encoding="utf-8",
+        )
+        other = importer.NEWSLETTERS / "2026-10-04-other-news.md"
+        other.write_text(
+            '---\ntitle: "Other News"\ndate: "2026-10-04"\nbody: "<p>Stay</p>"\n---\n',
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            importer.import_plan(delete_subject, "<delete-once@church>", set(), destination),
+            "delete",
+        )
+        importer.delete_newsletter(destination, "<delete-once@church>")
+        known = importer.existing_message_ids()
+        self.assertEqual(
+            importer.import_plan(delete_subject, "<delete-once@church>", known, destination),
+            "skip",
+        )
+        self.assertFalse(destination.exists())
+        self.assertTrue(other.exists())
+        self.assertEqual(
+            importer.import_plan(
+                "DELETE: Other News -- October 4, 2026",
+                "<delete-once@church>",
+                known,
+                other,
+            ),
+            "skip",
+        )
+        self.assertTrue(other.exists())
+        self.assertEqual(filename, destination.name)
+
+    def test_forwarded_deletion_request_is_recognized(self):
+        subject = "News -- November 1, 2026"
+        delete_subject = "Fwd: DELETE: " + subject
+        title = importer.newsletter_title(subject)
+        self.assertTrue(importer.is_delete(delete_subject))
+        self.assertEqual(importer.newsletter_title(delete_subject), title)
+        self.assertEqual(
+            importer.publication_date_from_subject(delete_subject),
+            "2026-11-01",
+        )
+        _filename, destination = importer.unique_destination(
+            "2026-11-01", title, "<original@church>"
+        )
+        destination.write_text(
+            '---\ntitle: "News"\ndate: "2026-11-01"\nbody: "<p>Body</p>"\n---\n',
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            importer.import_plan(delete_subject, "<fwd-delete@church>", set(), destination),
+            "delete",
+        )
+
+    def test_deletion_without_a_subject_date_is_rejected(self):
+        self.assertIsNone(
+            importer.publication_date_from_subject("DELETE: News without a date")
+        )
+        self.assertIsNone(
+            importer.publication_date_from_subject("DELETE: News -- February 31, 2026")
+        )
+        message = self.message_with_subject(
+            "DELETE: News without a date",
+            sent="Sat, 14 Nov 2026 15:00:00 +0000",
+            message_id="<no-date-delete@church>",
+        )
+        self.assertEqual(importer.get_issue_date(message), "2026-11-14")
+        self.assertIsNone(
+            importer.publication_date_from_subject(str(message.get("Subject") or ""))
+        )
+
+    def test_deletion_allows_an_empty_email_body(self):
+        subject = "DELETE: News -- November 1, 2026"
+        title = importer.newsletter_title(subject)
+        _filename, destination = importer.unique_destination(
+            "2026-11-01", title, "<original@church>"
+        )
+        destination.write_text(
+            '---\ntitle: "News"\ndate: "2026-11-01"\nbody: "<p>Body</p>"\n---\n',
+            encoding="utf-8",
+        )
+        raw = (
+            "From: moledaughtry@aol.com\r\n"
+            f"Subject: {subject}\r\n"
+            "Date: Sat, 14 Nov 2026 15:00:00 +0000\r\n"
+            "Message-ID: <empty-delete@church>\r\n"
+            "Authentication-Results: purelymail.com; dmarc=pass header.from=aol.com\r\n"
+            "Content-Type: text/plain; charset=utf-8\r\n"
+            "\r\n"
+        ).encode()
+        message = email.message_from_bytes(raw, policy=policy.default)
+        self.assertTrue(importer.is_delete(str(message.get("Subject") or "")))
+        allowed, _, reason = importer.sender_check(message)
+        self.assertTrue(allowed, reason)
+        self.assertEqual(
+            importer.import_plan(subject, "<empty-delete@church>", set(), destination),
+            "delete",
+        )
+        importer.delete_newsletter(destination, "<empty-delete@church>")
+        self.assertFalse(destination.exists())
+
+    def test_deleting_the_latest_newsletter_updates_the_homepage(self):
+        newer = (
+            "<div>SERMON</div><div>Psalm 23:1 \"The Lord is my shepherd; I shall not want.\"</div>"
+            "<div>HYMNS</div><div>Blessed Assurance</div>"
+        )
+        older = (
+            "<div>SERMON</div><div>John 1:1 \"In the beginning was the Word, and the Word was with God.\"</div>"
+            "<div>HYMNS</div><div>Old Song</div>"
+        )
+        latest = self.write_issue("2026-11-29-newer-news.md", "2026-11-29", newer)
+        self.write_issue("2026-10-04-older-news.md", "2026-10-04", older)
+        before = self.preview()
+        self.assertEqual(before["publication_date"], "2026-11-29")
+        self.assertEqual(before["scripture"]["reference"], "Psalm 23:1")
+        self.assertEqual(before["songs"], ["Blessed Assurance"])
+        importer.delete_newsletter(latest, "<delete-latest@church>")
+        after = self.preview()
+        self.assertEqual(after["publication_date"], "2026-10-04")
+        self.assertEqual(after["newsletter_file"], "2026-10-04-older-news.md")
+        self.assertEqual(after["scripture"]["reference"], "John 1:1")
+        self.assertEqual(after["songs"], ["Old Song"])
+        self.assertFalse(latest.exists())
+
+    def test_deleting_an_older_newsletter_does_not_change_the_homepage(self):
+        newer = (
+            "<div>SERMON</div><div>Psalm 23:1 \"The Lord is my shepherd; I shall not want.\"</div>"
+            "<div>HYMNS</div><div>Blessed Assurance</div>"
+        )
+        older = (
+            "<div>SERMON</div><div>John 1:1 \"In the beginning was the Word, and the Word was with God.\"</div>"
+            "<div>HYMNS</div><div>Old Song</div>"
+        )
+        self.write_issue("2026-11-29-newer-news.md", "2026-11-29", newer)
+        older_path = self.write_issue("2026-10-04-older-news.md", "2026-10-04", older)
+        before = self.preview()
+        importer.delete_newsletter(older_path, "<delete-older@church>")
+        after = self.preview()
+        self.assertEqual(after, before)
+        self.assertFalse(older_path.exists())
+        issues = importer.json.loads(importer.INDEX_FILE.read_text(encoding="utf-8"))
+        self.assertEqual([issue["filename"] for issue in issues], ["2026-11-29-newer-news.md"])
+
+    def test_deleting_the_final_newsletter_hides_the_homepage_preview(self):
+        only = self.write_issue(
+            "2026-11-29-only-news.md",
+            "2026-11-29",
+            "<div>SERMON</div><div>Psalm 23:1 \"The Lord is my shepherd; I shall not want.\"</div>"
+            "<div>HYMNS</div><div>Blessed Assurance</div>",
+        )
+        before = self.preview()
+        self.assertEqual(before["publication_date"], "2026-11-29")
+        importer.delete_newsletter(only, "<delete-final@church>")
+        after = self.preview()
+        self.assertEqual(after, {
+            "publication_date": None,
+            "newsletter_file": None,
+            "scripture": None,
+            "songs": [],
+        })
+        self.assertFalse(only.exists())
+        issues = importer.json.loads(importer.INDEX_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(issues, [])
+
     def test_publication_date_sorts_ahead_of_a_later_sent_newsletter(self):
         older = importer.NEWSLETTERS / "2026-11-01-november-news.md"
         newer = importer.NEWSLETTERS / "2026-12-06-december-news.md"
