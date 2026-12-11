@@ -230,36 +230,50 @@
     <section id="sermons" class="relative pb-12">
       <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div class="grid gap-6 md:grid-cols-3">
-          <div class="md:col-span-2 rounded-2xl border border-white/10 bg-slate-900/50 p-6 backdrop-blur">
+          <div id="latest-message" class="md:col-span-2 rounded-2xl border border-white/10 bg-slate-900/50 p-6 backdrop-blur">
             <div class="flex items-center gap-2">
               <i data-lucide="radio" class="h-5 w-5 text-sky-300"></i>
               <h3 class="text-xl font-semibold tracking-tight text-white">Latest Message</h3>
             </div>
-            <div class="mt-4 flex flex-col rounded-xl border border-white/10 bg-slate-900/40 p-4 sm:flex-row sm:items-center">
-              <div class="relative aspect-video w-full overflow-hidden rounded-lg sm:w-72">
-                <img src="https://images.unsplash.com/photo-1506059612708-99d6c258160e?auto=format&fit=crop&w=1200&q=80" class="h-full w-full object-cover" alt="Sermon cover">
-                <button class="group absolute inset-0 grid place-items-center">
-                  <span class="inline-flex items-center gap-2 rounded-full bg-white/95 px-4 py-2 text-sm font-medium text-slate-900 ring-1 ring-inset ring-white/50 transition hover:bg-white">
-                    <i data-lucide="play" class="h-4 w-4"></i>
-                    Play
-                  </span>
-                </button>
+            <div class="mt-4">
+              <h4 class="text-lg font-semibold tracking-tight text-white">COME AND DRINK OF THE LIVING WATER AT<br>NEW JERUSALEM CITY OF GOD<br>CHURCH WITHOUT WALLS<br>AND NEVER THIRST AGAIN!</h4>
+              <p class="mt-1 text-sm text-slate-300">MAY THE PEACE OF GOD FOREVER BE WITH YOU AND LIGHT YOUR PATH ON THIS JOURNEY!</p>
+              <div class="mt-3 flex items-center gap-4 text-xs text-slate-400">
+                <span class="inline-flex items-center gap-1">
+                  <i data-lucide="calendar" class="h-3.5 w-3.5"></i>
+                  Sundays 11:00 AM EST
+                </span>
+                <a href="https://us02web.zoom.us/j/89889438665" target="_blank" class="inline-flex items-center gap-1 text-sky-300 hover:text-sky-200">
+                  Zoom
+                  <i data-lucide="external-link" class="h-3.5 w-3.5"></i>
+                </a>
               </div>
-              <div class="mt-4 sm:ml-5 sm:mt-0">
-                <h4 class="text-lg font-semibold tracking-tight text-white">COME AND DRINK OF THE LIVING WATER AT<br>NEW JERUSALEM CITY OF GOD<br>CHURCH WITHOUT WALLS<br>AND NEVER THIRST AGAIN!</h4>
-                <p class="mt-1 text-sm text-slate-300">MAY THE PEACE OF GOD FOREVER BE WITH YOU AND LIGHT YOUR PATH ON THIS JOURNEY!</p>
-                <div class="mt-3 flex items-center gap-4 text-xs text-slate-400">
-                  <span class="inline-flex items-center gap-1">
-                    <i data-lucide="calendar" class="h-3.5 w-3.5"></i>
-                    Sundays 11:00 AM EST
-                  </span>
-                  <a href="https://us02web.zoom.us/j/89889438665" target="_blank" class="inline-flex items-center gap-1 text-sky-300 hover:text-sky-200">
-                    Zoom
-                    <i data-lucide="external-link" class="h-3.5 w-3.5"></i>
-                  </a>
+            </div>
+            <div id="latest-newsletter-preview" hidden class="mt-4 border-t border-white/10 pt-3">
+              <div id="latest-date-row" hidden class="flex items-center gap-3">
+                <p id="latest-date" class="shrink-0 text-[11px] font-semibold uppercase tracking-[0.14em] text-sky-200"></p>
+                <span class="h-px min-w-8 flex-1 bg-white/15"></span>
+              </div>
+              <div id="latest-highlights" class="mt-3 grid gap-3">
+                <div id="latest-scripture" hidden class="latest-scripture-panel min-w-0 rounded-lg p-3">
+                  <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-sky-200">Weekly Scripture</p>
+                  <p id="latest-scripture-text" class="mt-2 font-serif text-sm italic leading-relaxed text-white"></p>
+                  <p id="latest-scripture-ref" class="mt-2 text-xs text-sky-300"></p>
+                </div>
+                <div id="latest-songs" hidden class="min-w-0">
+                  <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-sky-200">Songs of Worship</p>
+                  <ul id="latest-song-list" class="mt-1"></ul>
                 </div>
               </div>
             </div>
+            <a id="latest-newsletter-link" href="newsletter.html" class="latest-newsletter-link mt-4 flex items-center gap-3 rounded-lg px-4 py-3">
+              <i data-lucide="newspaper" class="h-5 w-5 shrink-0 text-sky-300"></i>
+              <span class="min-w-0 flex-1">
+                <span class="block text-sm font-semibold text-white">Read Our Latest Newsletter</span>
+                <span class="block text-xs text-slate-300">Scripture, worship, prayer and church news</span>
+              </span>
+              <i data-lucide="arrow-right" class="h-4 w-4 shrink-0 text-sky-300"></i>
+            </a>
           </div>
 
           <div id="give" class="rounded-2xl border border-white/10 bg-slate-900/50 p-6 backdrop-blur">
@@ -366,6 +380,39 @@
       </div>
     </footer>
 
+    <style>
+      #latest-message .latest-scripture-panel {
+        background: linear-gradient(160deg, #20365a, #1a254a);
+        border: 1px solid rgba(130, 212, 249, 0.28);
+        border-left: 3px solid #82d4f9;
+      }
+      #latest-message .latest-newsletter-link {
+        background: linear-gradient(90deg, rgba(32, 54, 90, 0.85), rgba(23, 28, 70, 0.85));
+        border: 1px solid rgba(130, 212, 249, 0.45);
+      }
+      #latest-message .latest-newsletter-link:hover {
+        border-color: #82d4f9;
+        background: linear-gradient(90deg, rgba(40, 68, 112, 0.95), rgba(28, 36, 86, 0.95));
+      }
+      #latest-message .latest-newsletter-link:focus-visible {
+        outline: 2px solid #82d4f9;
+        outline-offset: 2px;
+      }
+      #latest-message .latest-song {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.5rem;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        padding: 0.45rem 0;
+        color: #d7deed;
+        font-size: 0.875rem;
+        overflow-wrap: anywhere;
+      }
+      #latest-message .latest-song:last-child { border-bottom: 0; }
+      @media (min-width: 768px) {
+        #latest-message .latest-highlights.is-split { grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr); }
+      }
+    </style>
     <!-- Scripts: icons init -->
     <script src="https://unpkg.com/lucide@0.462.0/dist/umd/lucide.min.js"></script>
     <script>
@@ -383,6 +430,86 @@
           const note = document.getElementById('contact-sent');
           if (note) note.hidden = false;
         }
+      })();
+      (function() {
+        const preview = document.getElementById('latest-newsletter-preview');
+        const dateRow = document.getElementById('latest-date-row');
+        const dateText = document.getElementById('latest-date');
+        const highlights = document.getElementById('latest-highlights');
+        const scripture = document.getElementById('latest-scripture');
+        const scriptureText = document.getElementById('latest-scripture-text');
+        const scriptureRef = document.getElementById('latest-scripture-ref');
+        const songs = document.getElementById('latest-songs');
+        const songList = document.getElementById('latest-song-list');
+        const link = document.getElementById('latest-newsletter-link');
+        if (!preview || !link) return;
+
+        function issueName(value) {
+          return /^[a-z0-9]+(?:-[a-z0-9]+)*\.md$/.test(value || '') ? value : '';
+        }
+
+        function formatDate(iso) {
+          const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+          if (!match) return '';
+          const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+          if (Number.isNaN(date.getTime())) return '';
+          return new Intl.DateTimeFormat('en-US', {
+            weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC'
+          }).format(date).toUpperCase();
+        }
+
+        function showPreview(data) {
+          const filename = issueName(data && data.newsletter_file);
+          if (filename) link.href = 'newsletter.html?issue=' + encodeURIComponent(filename);
+          const label = formatDate(data && data.publication_date);
+          if (label) {
+            dateText.textContent = label;
+            dateRow.hidden = false;
+            preview.hidden = false;
+          }
+          const passage = data && data.scripture;
+          const passageText = passage && typeof passage.text === 'string' ? passage.text.trim() : '';
+          const reference = passage && typeof passage.reference === 'string' ? passage.reference.trim() : '';
+          if (passageText && reference) {
+            scriptureText.textContent = passageText;
+            const translation = passage.translation ? ' · ' + passage.translation : '';
+            scriptureRef.textContent = '— ' + reference + translation;
+            scripture.hidden = false;
+            preview.hidden = false;
+          }
+          const titles = Array.isArray(data && data.songs) ? data.songs.slice(0, 3) : [];
+          titles.forEach(function(title) {
+            if (typeof title !== 'string' || !title.trim()) return;
+            const item = document.createElement('li');
+            item.className = 'latest-song';
+            const icon = document.createElement('i');
+            icon.setAttribute('data-lucide', 'music');
+            icon.className = 'mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-300';
+            const name = document.createElement('span');
+            name.textContent = title.trim();
+            item.appendChild(icon);
+            item.appendChild(name);
+            songList.appendChild(item);
+          });
+          if (songList.children.length) {
+            songs.hidden = false;
+            preview.hidden = false;
+          }
+          highlights.hidden = scripture.hidden && songs.hidden;
+          function layoutHighlights() {
+            const split = !scripture.hidden && !songs.hidden && window.matchMedia('(min-width: 768px)').matches;
+            highlights.classList.toggle('is-split', split);
+            highlights.style.gridTemplateColumns = split ? 'minmax(0, 1.25fr) minmax(0, 0.75fr)' : '';
+          }
+          layoutHighlights();
+          window.addEventListener('resize', layoutHighlights);
+          if (window.lucide) window.lucide.createIcons({ attrs: { 'stroke-width': 1.5, class: 'stroke-current' } });
+        }
+
+        fetch('newsletters/latest-message.json')
+          .then(function(response) { return response.ok ? response.json() : null; })
+          .then(function(data) { if (data && typeof data === 'object') showPreview(data); })
+          .catch(function() {});
       })();
     </script>
   </body>

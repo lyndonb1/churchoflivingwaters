@@ -36,6 +36,7 @@ ROOT = Path(__file__).resolve().parent.parent
 NEWSLETTERS = ROOT / "newsletters"
 MEDIA = ROOT / "media"
 INDEX_FILE = NEWSLETTERS / "index.json"
+LATEST_MESSAGE_FILE = NEWSLETTERS / "latest-message.json"
 
 NEWSLETTERS.mkdir(parents=True, exist_ok=True)
 MEDIA.mkdir(parents=True, exist_ok=True)
@@ -1216,6 +1217,350 @@ def save_newsletter(message, message_id, destination):
 
 
 # ==========================================
+# Homepage preview of the latest newsletter
+# ==========================================
+
+_BIBLE_BOOKS = (
+    "Song of Solomon|Song of Songs|1 Samuel|2 Samuel|1 Kings|2 Kings|"
+    "1 Chronicles|2 Chronicles|1 Corinthians|2 Corinthians|"
+    "1 Thessalonians|2 Thessalonians|1 Timothy|2 Timothy|"
+    "1 Peter|2 Peter|1 John|2 John|3 John|"
+    "Genesis|Exodus|Leviticus|Numbers|Deuteronomy|Joshua|Judges|Ruth|"
+    "Ezra|Nehemiah|Esther|Job|Psalms|Psalm|Proverbs|Ecclesiastes|"
+    "Isaiah|Jeremiah|Lamentations|Ezekiel|Daniel|Hosea|Joel|Amos|"
+    "Obadiah|Jonah|Micah|Nahum|Habakkuk|Zephaniah|Haggai|Zechariah|"
+    "Malachi|Matthew|Mark|Luke|John|Acts|Romans|Galatians|Ephesians|"
+    "Philippians|Colossians|Titus|Philemon|Hebrews|James|Jude|Revelation"
+)
+_SCRIPTURE_REFERENCE_RE = re.compile(
+    rf"(?P<ref>(?:[1-3]\s+)?(?:{_BIBLE_BOOKS}))\s+"
+    rf"\d{{1,3}}(?::\s*\d{{1,3}}(?:\s*[-–—]\s*\d{{1,3}})?)?",
+    re.IGNORECASE,
+)
+_TRANSLATION_RE = re.compile(
+    r"\b(King James Version|New International Version|KJV|NKJV|NIV|ESV|NLT|NASB|NRSV|AMP)\b",
+    re.IGNORECASE,
+)
+_URL_TEXT_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_SCRIPTURE_HEADINGS = {"sermon", "scripture", "weekly scripture"}
+_SONG_HEADINGS = {
+    "hymn", "hymns", "song", "songs", "songs of worship",
+    "worship songs", "song of worship", "music",
+}
+_SECTION_HEADINGS = _SCRIPTURE_HEADINGS | _SONG_HEADINGS | {
+    "praise reports", "praise report", "praise and prayer report",
+    "prayers", "prayers for the people", "prayers of the people",
+    "prayer", "prayer requests",
+    "greetings", "donations", "donation", "peace and blessings",
+}
+_SAFE_ISSUE_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\.md")
+
+
+class _NewsletterBlocks(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.blocks = []
+        self.buffer = []
+        self.skip = 0
+        self.link_depth = 0
+        self.link_text = []
+
+    def _flush(self):
+        text = re.sub(r"\s+", " ", "".join(self.buffer)).strip()
+        self.buffer = []
+        if text:
+            self.blocks.append({"kind": "text", "text": text})
+
+    def handle_starttag(self, tag, attrs):
+        if tag in {"script", "style"}:
+            self.skip += 1
+            return
+        if self.skip:
+            return
+        attrs = {key.lower(): value or "" for key, value in attrs}
+        if tag == "img":
+            self._flush()
+            self.blocks.append({"kind": "image", "text": attrs.get("alt") or ""})
+            return
+        if tag == "a":
+            self.link_depth += 1
+            self.link_text = []
+            return
+        if tag == "br":
+            self.buffer.append(" ")
+        if tag in {"div", "p", "li", "h1", "h2", "h3", "h4", "tr", "blockquote"}:
+            self._flush()
+
+    def handle_endtag(self, tag):
+        if tag in {"script", "style"} and self.skip:
+            self.skip -= 1
+            return
+        if self.skip:
+            return
+        if tag == "a" and self.link_depth:
+            self.link_depth -= 1
+            text = re.sub(r"\s+", " ", "".join(self.link_text)).strip()
+            self.link_text = []
+            if text and not _URL_TEXT_RE.fullmatch(text):
+                self.buffer.append(text + " ")
+            return
+        if tag in {"div", "p", "li", "h1", "h2", "h3", "h4", "tr", "blockquote"}:
+            self._flush()
+
+    def handle_data(self, data):
+        if self.skip:
+            return
+        if self.link_depth:
+            self.link_text.append(data)
+            return
+        self.buffer.append(data)
+
+    def close(self):
+        super().close()
+        self._flush()
+
+
+def newsletter_blocks(markup):
+    parser = _NewsletterBlocks()
+    parser.feed(markup or "")
+    parser.close()
+    return parser.blocks
+
+
+def section_heading(text):
+    cleaned = re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+    if cleaned in _SECTION_HEADINGS:
+        return cleaned
+    return ""
+
+
+def clean_passage(text):
+    text = (text or "").replace("\xa0", " ")
+    text = re.sub(r"\[\s*[a-zA-Z]\s*\]", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    text = text.strip(" \t\"“”'«»")
+    text = text.lstrip(".,;:")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def quote_is_closed(text):
+    plain = text.replace("“", "\"").replace("”", "\"")
+    return plain.count("\"") % 2 == 0 and "\"" in text
+
+
+def excerpt_words(text, limit=50):
+    words = text.split()
+    if len(words) <= limit:
+        return text, False
+    return " ".join(words[:limit]) + "…", True
+
+
+def collect_passage(blocks, start, match):
+    parts = []
+    remainder = blocks[start]["text"][match.end():].strip(" :")
+    if remainder:
+        parts.append(remainder)
+    for block in blocks[start + 1:]:
+        if block["kind"] != "text":
+            continue
+        if section_heading(block["text"]) or _SCRIPTURE_REFERENCE_RE.search(block["text"]):
+            break
+        if parts and quote_is_closed(" ".join(parts)):
+            break
+        parts.append(block["text"])
+    return clean_passage(" ".join(parts))
+
+
+def extract_scripture(blocks):
+    """Use the sermon or scripture section, not later Bible mentions."""
+    collecting = False
+    section = []
+    for block in blocks:
+        if block["kind"] != "text":
+            if collecting:
+                section.append(block)
+            continue
+        heading = section_heading(block["text"])
+        if heading:
+            if collecting:
+                break
+            collecting = heading in _SCRIPTURE_HEADINGS
+            continue
+        if collecting:
+            section.append(block)
+
+    for index, block in enumerate(section):
+        if block["kind"] != "text":
+            continue
+        match = _SCRIPTURE_REFERENCE_RE.search(block["text"])
+        if not match:
+            continue
+        passage = collect_passage(section, index, match)
+        if len(passage.split()) < 4:
+            continue
+        text, is_excerpt = excerpt_words(passage)
+        section_text = " ".join(
+            item["text"] for item in section if item["kind"] == "text"
+        )
+        translation = _TRANSLATION_RE.search(section_text)
+        return {
+            "text": text,
+            "reference": re.sub(r"\s+", " ", match.group(0)).strip(),
+            "translation": translation.group(0) if translation else None,
+            "is_excerpt": is_excerpt,
+        }
+    return None
+
+
+def clean_song_title(text):
+    text = _URL_TEXT_RE.sub(" ", text or "")
+    text = text.replace("\xa0", " ")
+    text = re.sub(r"\s+", " ", text).strip(" -–—|")
+    words = text.split()
+    if not text or not words or len(words) > 18 or len(text) > 180:
+        return ""
+    if "@" in text or section_heading(text):
+        return ""
+    if re.match(r"(?i)^prayers?\b", text):
+        return ""
+    if _URL_TEXT_RE.fullmatch(text):
+        return ""
+    return text
+
+
+def song_continues(title, pending):
+    """A credit or occasion line belongs to the hymn above it."""
+    if not pending:
+        return False
+    if re.match(r"(?i)^and\b", title):
+        return True
+    previous = " ".join(pending)
+    return bool(re.search(r"\s[-–—]\s", previous)) and not re.search(r"\s[-–—]\s", title)
+
+
+def extract_songs(blocks):
+    songs = []
+    seen = set()
+    collecting = False
+    pending = []
+
+    def flush():
+        if not pending:
+            return
+        title = clean_song_title(" ".join(pending))
+        pending.clear()
+        if not title:
+            return
+        key = title.casefold()
+        if key in seen or len(songs) == 3:
+            return
+        seen.add(key)
+        songs.append(title)
+
+    for block in blocks:
+        if block["kind"] == "image":
+            if collecting:
+                flush()
+            continue
+        if block["kind"] != "text":
+            continue
+        heading = section_heading(block["text"])
+        if heading:
+            if collecting and heading not in _SONG_HEADINGS:
+                flush()
+                break
+            collecting = heading in _SONG_HEADINGS
+            continue
+        if not collecting:
+            continue
+        if _URL_TEXT_RE.search(block["text"]) and not clean_song_title(block["text"]):
+            flush()
+            continue
+        title = clean_song_title(block["text"])
+        if not title:
+            continue
+        if pending and not song_continues(title, pending):
+            flush()
+        if len(songs) == 3:
+            pending.clear()
+            break
+        pending.append(title)
+    flush()
+    return songs
+
+
+def extract_homepage_preview(markup):
+    blocks = newsletter_blocks(markup)
+    return extract_scripture(blocks), extract_songs(blocks)
+
+
+def read_issue_body(path):
+    text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if not text.startswith("---\n"):
+        return ""
+    end = text.find("\n---", 3)
+    if end == -1:
+        return ""
+    for line in text[4:end].split("\n"):
+        if line.startswith("body:"):
+            try:
+                value = json.loads(line.split(":", 1)[1].strip())
+            except json.JSONDecodeError:
+                return ""
+            return value if isinstance(value, str) else ""
+    return ""
+
+
+def latest_message_payload(issues):
+    payload = {
+        "publication_date": None,
+        "newsletter_file": None,
+        "scripture": None,
+        "songs": [],
+    }
+    if not issues:
+        return payload
+    latest = issues[0]
+    filename = latest.get("filename") or ""
+    date = latest.get("date") or ""
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+        payload["publication_date"] = date
+    if _SAFE_ISSUE_RE.fullmatch(filename):
+        payload["newsletter_file"] = filename
+    path = NEWSLETTERS / filename
+    if not payload["newsletter_file"] or not path.is_file():
+        return payload
+    try:
+        scripture, songs = extract_homepage_preview(read_issue_body(path))
+    except Exception:
+        return payload
+    payload["scripture"] = scripture
+    payload["songs"] = songs
+    return payload
+
+
+def write_latest_message(issues):
+    """Refresh the homepage preview from the newest publication date.
+
+    A failure here must not discard newsletters that were already saved.
+    The same inputs always produce the same file, and an unchanged file
+    is left untouched.
+    """
+    try:
+        payload = latest_message_payload(issues)
+        content = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    except Exception:
+        print("Homepage preview was not updated.")
+        return False
+    if LATEST_MESSAGE_FILE.exists():
+        current = LATEST_MESSAGE_FILE.read_text(encoding="utf-8")
+        if current == content:
+            return False
+    LATEST_MESSAGE_FILE.write_text(content, encoding="utf-8")
+    return True
+
+
+# ==========================================
 # Rebuild newsletter archive
 # ==========================================
 
@@ -1249,6 +1594,7 @@ def rebuild_index():
         + "\n",
         encoding="utf-8",
     )
+    write_latest_message(issues)
 
     print(f"Archive contains {len(issues)} newsletter(s).")
 

@@ -582,6 +582,223 @@ class NewsletterImportTests(unittest.TestCase):
         issues = importer.json.loads(importer.INDEX_FILE.read_text(encoding="utf-8"))
         self.assertEqual([issue["filename"] for issue in issues], [newer.name, older.name])
 
+    def write_issue(self, filename, date, body):
+        path = importer.NEWSLETTERS / filename
+        path.write_text(
+            "---\n"
+            f"title: {importer.json.dumps(filename)}\n"
+            f"date: {importer.json.dumps(date)}\n"
+            f"body: {importer.json.dumps(body)}\n"
+            "---\n",
+            encoding="utf-8",
+        )
+        return path
+
+    def preview(self):
+        importer.rebuild_index()
+        return importer.json.loads(importer.LATEST_MESSAGE_FILE.read_text(encoding="utf-8"))
+
+    def test_existing_newsletters_extract_scripture_and_songs(self):
+        november = (importer.ROOT / "newsletters" / "2026-11-01-new-jerusalem-church-of-god-news.md").read_text(encoding="utf-8")
+        december = (importer.ROOT / "newsletters" / "2025-12-14-new-jerusalem-city-church-of-god-news.md").read_text(encoding="utf-8")
+        november_body = importer.json.loads(november.split("body: ", 1)[1].split("\n---", 1)[0])
+        december_body = importer.json.loads(december.split("body: ", 1)[1].split("\n---", 1)[0])
+        scripture, songs = importer.extract_homepage_preview(november_body)
+        self.assertEqual(scripture["reference"], "Psalm 46:1")
+        self.assertIn("God is our refuge and strength", scripture["text"])
+        self.assertIn("very present help in times of trouble", scripture["text"])
+        self.assertFalse(scripture["is_excerpt"])
+        self.assertEqual(songs, [
+            "Peace Be Still - Nikki Giovanni",
+            "You Are Coming Through This - Tasha Cobb",
+        ])
+        self.assertNotIn("moledaughtry@aol.com", scripture["text"])
+        self.assertNotIn("Charlie Wilson", " ".join(songs))
+        self.assertNotIn("Deacon Christine", " ".join(songs))
+        scripture, songs = importer.extract_homepage_preview(december_body)
+        self.assertEqual(scripture["reference"], "Psalm 46:10–11")
+        self.assertIn("Be still, and know that I am God", scripture["text"])
+        self.assertIn("amongst the heathen", scripture["text"])
+        self.assertFalse(scripture["is_excerpt"])
+        self.assertEqual(songs, [])
+        self.assertNotIn("Aunt Audrey", scripture["text"])
+
+    def test_all_saved_newsletters_keep_real_scripture_and_song_lines(self):
+        expected = {
+            "2025-12-14-new-jerusalem-city-church-of-god-news.md": (
+                "Psalm 46:10–11", False, "Be still, and know that I am God.", []
+            ),
+            "2026-08-02-new-jerusalem-church-of-god-news.md": (
+                "Revelation 19:11-16", True, "Now I saw heaven opened",
+                [
+                    "GOD IS - Tee Sharee",
+                    "RIDE ON KING JESUS - Rev. Ernest Davis Jr. and the Chester/Wilmington Mass Choir",
+                ],
+            ),
+            "2026-10-18-new-jerusalem-church-of-god-news.md": (
+                "Psalm 102: 13", False, "Thou shalt arise and have mercy upon Zion",
+                [
+                    "It’s Your Time - Luther Vandross Tribute and Tri City Singers",
+                    "It's Your Time - Vanessa Bell and Donald Lawrence and Tri City Singers",
+                ],
+            ),
+            "2026-11-01-new-jerusalem-church-of-god-news.md": (
+                "Psalm 46:1", False, "God is our refuge and strength",
+                ["Peace Be Still - Nikki Giovanni", "You Are Coming Through This - Tasha Cobb"],
+            ),
+            "2026-11-15-new-jerusalem-church-of-god-news.md": (
+                "Luke 18:7", False, "And shall not God avenge his own elect",
+                [
+                    "FREEDOM - Black Panther's Soundtrack",
+                    "I SHALL WEAR A CROWN - Zacardi Cortez George Floyd's Homegoing Service",
+                ],
+            ),
+            "2026-11-22-new-jerusalem-church-of-god-news.md": (
+                "Jeremiah 6:10-18", True, "To whom can I speak and give warning?",
+                [
+                    "JUST STAND- DONNIE MCCLURKIN",
+                    "NO WEAPON FORMED AGAINST ME SHALL PROSPER - FRED HAMMOND",
+                ],
+            ),
+            "2026-11-29-new-jerusalem-church-of-god-news.md": (
+                "1 Peter 2:9", False, "But you are a chosen people",
+                [
+                    "GO TELL IT ON THE MOUNTAIN - Kirk Franklin",
+                    "STIR UP THE GIFT - Colorado Mass Choir",
+                ],
+            ),
+        }
+        self.assertEqual(len(list((importer.ROOT / "newsletters").glob("*.md"))), 7)
+        for filename, (reference, excerpt, opening, songs) in expected.items():
+            body = importer.read_issue_body(importer.ROOT / "newsletters" / filename)
+            scripture, found = importer.extract_homepage_preview(body)
+            self.assertEqual(scripture["reference"], reference, filename)
+            self.assertEqual(scripture["is_excerpt"], excerpt, filename)
+            self.assertIn(opening, scripture["text"], filename)
+            self.assertNotIn("[", scripture["text"], filename)
+            self.assertFalse(scripture["text"].startswith("."), filename)
+            self.assertEqual(found, songs, filename)
+            self.assertNotIn("Deacon Christine", " ".join(found), filename)
+
+    def test_homepage_preview_follows_publication_date_not_import_order(self):
+        newer = (
+            "<div>SERMON</div><div>Psalm 23:1 \"The Lord is my shepherd; I shall not want.\"</div>"
+            "<div>HYMNS</div><div>Blessed Assurance</div><div>Blessed Assurance</div>"
+            "<img alt=\"song clip\">"
+            "<div>Amazing Grace</div><img alt=\"Prayer for Deacon Christine\">"
+            "<div>PRAYERS FOR THE PEOPLE</div><div>Singer Charlie Wilson</div>"
+        )
+        older = (
+            "<div>SERMON</div><div>John 1:1 \"In the beginning was the Word, and the Word was with God.\"</div>"
+            "<div>HYMNS</div><div>Old Song</div>"
+        )
+        self.write_issue("2026-11-29-newer-news.md", "2026-11-29", newer)
+        self.write_issue("2026-10-04-older-news.md", "2026-10-04", older)
+        self.write_issue("2026-09-06-historical-news.md", "2026-09-06", older)
+        first = self.preview()
+        self.assertEqual(first["publication_date"], "2026-11-29")
+        self.assertEqual(first["newsletter_file"], "2026-11-29-newer-news.md")
+        self.assertEqual(first["scripture"]["reference"], "Psalm 23:1")
+        self.assertEqual(first["songs"], ["Blessed Assurance", "Amazing Grace"])
+        self.assertNotIn("Charlie Wilson", first["songs"])
+        self.assertNotIn("Deacon Christine", first["songs"])
+        again = self.preview()
+        self.assertEqual(again, first)
+        self.assertFalse(importer.write_latest_message(
+            importer.json.loads(importer.INDEX_FILE.read_text(encoding="utf-8"))
+        ))
+
+    def test_correcting_an_older_newsletter_does_not_change_the_homepage(self):
+        self.write_issue(
+            "2026-11-29-newer-news.md", "2026-11-29",
+            "<div>SERMON</div><div>Psalm 23:1 \"The Lord is my shepherd; I shall not want.\"</div>",
+        )
+        self.write_issue(
+            "2026-10-04-older-news.md", "2026-10-04",
+            "<div>SERMON</div><div>John 1:1 \"In the beginning was the Word, and the Word was with God.\"</div>",
+        )
+        before = self.preview()
+        self.write_issue(
+            "2026-10-04-older-news.md", "2026-10-04",
+            "<div>SERMON</div><div>John 3:16 \"For God so loved the world, that he gave his only Son.\"</div>"
+            "<div>HYMNS</div><div>Corrected Older Song</div>",
+        )
+        after = self.preview()
+        self.assertEqual(after, before)
+        self.write_issue(
+            "2026-11-29-newer-news.md", "2026-11-29",
+            "<div>SERMON</div><div>Psalm 27:1 \"The Lord is my light and my salvation; whom shall I fear?\"</div>"
+            "<div>HYMNS</div><div>Corrected Latest Song</div>",
+        )
+        corrected = self.preview()
+        self.assertEqual(corrected["scripture"]["reference"], "Psalm 27:1")
+        self.assertEqual(corrected["songs"], ["Corrected Latest Song"])
+        self.assertEqual(corrected["publication_date"], "2026-11-29")
+
+    def test_missing_scripture_or_songs_are_omitted(self):
+        self.write_issue(
+            "2026-11-29-songs-only.md", "2026-11-29",
+            "<div>HYMNS</div><div>https://youtu.be/example</div><div>Only a Song</div>"
+            "<img alt=\"clip.png\"><div>PRAYERS FOR THE PEOPLE</div><div>Aunt Audrey Johnson</div>",
+        )
+        songs_only = self.preview()
+        self.assertIsNone(songs_only["scripture"])
+        self.assertEqual(songs_only["songs"], ["Only a Song"])
+        self.write_issue(
+            "2026-12-06-scripture-only.md", "2026-12-06",
+            "<div>SERMON</div><div>John 3:16</div>"
+            "<div>Psalm 46:1 \"God is our refuge and strength, a very present help in trouble.\" NIV</div>"
+            "<div>See also Romans 8:28 in the notes.</div>",
+        )
+        scripture_only = self.preview()
+        self.assertEqual(scripture_only["scripture"]["reference"], "Psalm 46:1")
+        self.assertEqual(scripture_only["scripture"]["translation"], "NIV")
+        self.assertNotIn("Romans", scripture_only["scripture"]["text"])
+        self.assertEqual(scripture_only["songs"], [])
+
+    def test_long_scripture_is_marked_as_an_excerpt(self):
+        words = " ".join(f"word{number}" for number in range(1, 81))
+        self.write_issue(
+            "2026-11-29-long-news.md", "2026-11-29",
+            f"<div>SERMON</div><div>Isaiah 40:31 \"{words}\"</div>"
+            "<div>HYMNS</div>"
+            "<div>One Two Three Four Five Six Seven Eight Nine Ten Eleven Twelve Thirteen Fourteen</div>",
+        )
+        preview = self.preview()
+        self.assertTrue(preview["scripture"]["is_excerpt"])
+        self.assertTrue(preview["scripture"]["text"].endswith("…"))
+        self.assertEqual(len(preview["scripture"]["text"].replace("…", "").split()), 50)
+        self.assertEqual(len(preview["songs"]), 1)
+        self.assertGreater(len(preview["songs"][0].split()), 10)
+
+    def test_empty_archive_writes_empty_homepage_metadata(self):
+        preview = self.preview()
+        self.assertEqual(preview, {
+            "publication_date": None,
+            "newsletter_file": None,
+            "scripture": None,
+            "songs": [],
+        })
+
+    def test_homepage_keeps_glens_message_and_zoom_link(self):
+        page = (importer.ROOT / "index.html").read_text(encoding="utf-8")
+        self.assertIn(
+            "COME AND DRINK OF THE LIVING WATER AT<br>NEW JERUSALEM CITY OF GOD<br>"
+            "CHURCH WITHOUT WALLS<br>AND NEVER THIRST AGAIN!",
+            page,
+        )
+        self.assertIn(
+            "MAY THE PEACE OF GOD FOREVER BE WITH YOU AND LIGHT YOUR PATH ON THIS JOURNEY!",
+            page,
+        )
+        self.assertIn("Sundays 11:00 AM EST", page)
+        self.assertIn('href="https://us02web.zoom.us/j/89889438665"', page)
+        self.assertIn("YOUR SUPPORT OF THIS MINISTRY IS DEEPLY APPRECIATED TO ENABLE", page)
+        self.assertIn("https://www.paypal.com/ncp/payment/WZ8CTREUWNFB6", page)
+        self.assertNotIn("photo-1506059612708-99d6c258160e", page)
+        self.assertNotIn('data-lucide="play"', page)
+        self.assertIn("WELCOME TO YOUR NEW SPIRITUAL HOME!", page)
+
 
 if __name__ == "__main__":
     unittest.main()
