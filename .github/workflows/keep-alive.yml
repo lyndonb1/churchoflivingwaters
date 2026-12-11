@@ -1,0 +1,27 @@
+name: Keep scheduled workflows active
+
+on:
+  schedule:
+    # Once a day at 07:30 UTC. The newsletter import runs at minute 15 of every hour.
+    - cron: "30 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: keep-alive
+  cancel-in-progress: false
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Record a heartbeat when main has been quiet for 45 days
+        run: python3 scripts/keep_alive.py
