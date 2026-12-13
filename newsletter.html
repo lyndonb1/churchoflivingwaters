@@ -19,8 +19,20 @@
     </script>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Newsletter | New Jerusalem City of God — Church Without Walls</title>
-    <meta name="description" content="New Jerusalem City of God Church Without Walls Newsletter - December 14, 2025" />
+    <title>Church Newsletter | New Jerusalem City of God</title>
+    <meta name="description" content="Read the latest New Jerusalem City of God Church Without Walls newsletter, featuring weekly scripture, worship songs, prayer and ministry announcements." />
+    <link rel="canonical" href="https://njcogchurch.org/newsletter.html" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="New Jerusalem City of God — Church Without Walls" />
+    <meta property="og:title" content="Church Newsletter | New Jerusalem City of God" />
+    <meta property="og:description" content="Read the latest New Jerusalem City of God Church Without Walls newsletter, featuring weekly scripture, worship songs, prayer and ministry announcements." />
+    <meta property="og:url" content="https://njcogchurch.org/newsletter.html" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:image" content="https://njcogchurch.org/newjerusalemchurchoflivinggof.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Church Newsletter | New Jerusalem City of God" />
+    <meta name="twitter:description" content="Read the latest New Jerusalem City of God Church Without Walls newsletter, featuring weekly scripture, worship songs, prayer and ministry announcements." />
+    <meta name="twitter:image" content="https://njcogchurch.org/newjerusalemchurchoflivinggof.png" />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Georgia:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
     <script src="https://cdn.tailwindcss.com"></script>
   </head>
@@ -345,6 +357,55 @@
           return month + ' ' + Number(match[3]) + ', ' + match[1];
         }
 
+        const defaultTitle = 'Church Newsletter | New Jerusalem City of God';
+        const defaultDescription = 'Read the latest New Jerusalem City of God Church Without Walls newsletter, featuring weekly scripture, worship songs, prayer and ministry announcements.';
+
+        function setMetaContent(selector, content) {
+          const element = document.querySelector(selector);
+          if (element) element.setAttribute('content', content);
+        }
+
+        function isValidNewsletterMetaDate(isoDate) {
+          if (typeof isoDate !== 'string') return false;
+          const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+          if (!match) return false;
+          const year = Number(match[1]);
+          const month = Number(match[2]);
+          const day = Number(match[3]);
+          if (year < 1) return false;
+          if (month < 1 || month > 12) return false;
+          if (day < 1) return false;
+          const daysInMonth = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+          const leap = (year % 4 === 0 && year % 100 !== 0) || (year % 400 === 0);
+          if (leap) daysInMonth[1] = 29;
+          return day <= daysInMonth[month - 1];
+        }
+
+        function updateNewsletterMetadata(isoDate) {
+          try {
+            const label = isValidNewsletterMetaDate(isoDate) ? readableDate(isoDate) : '';
+            if (!label) {
+              document.title = defaultTitle;
+              setMetaContent('meta[name="description"]', defaultDescription);
+              setMetaContent('meta[property="og:title"]', defaultTitle);
+              setMetaContent('meta[property="og:description"]', defaultDescription);
+              setMetaContent('meta[name="twitter:title"]', defaultTitle);
+              setMetaContent('meta[name="twitter:description"]', defaultDescription);
+              return;
+            }
+            const title = label + ' Church Newsletter | New Jerusalem City of God';
+            const description = 'Read the ' + label + ' newsletter from New Jerusalem City of God Church Without Walls, featuring scripture, worship songs, prayer and ministry announcements.';
+            document.title = title;
+            setMetaContent('meta[name="description"]', description);
+            setMetaContent('meta[property="og:title"]', title);
+            setMetaContent('meta[property="og:description"]', description);
+            setMetaContent('meta[name="twitter:title"]', title);
+            setMetaContent('meta[name="twitter:description"]', description);
+          } catch (error) {
+            // Metadata updates must never interrupt newsletter rendering.
+          }
+        }
+
         function matches(issue, query) {
           if (!query) return true;
           const haystack = [
@@ -410,6 +471,8 @@
           const latest = catalog[0] ? catalog[0].filename : '';
           returnLink.hidden = !latest || filename === latest;
           renderBrowser();
+          const selected = catalog.find(function(issue) { return issue.filename === filename; });
+          updateNewsletterMetadata(selected && selected.date);
           if (filename === preservedFile) {
             showPreserved();
             return Promise.resolve();
@@ -452,6 +515,7 @@
           .catch(function() {
             status.textContent = 'The newsletter list could not be loaded. The December 14, 2025 issue is shown below.';
             returnLink.hidden = true;
+            updateNewsletterMetadata('2025-12-14');
             showPreserved();
           });
       })();
