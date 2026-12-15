@@ -19,11 +19,13 @@ class NewsletterImportTests(unittest.TestCase):
             importer.MEDIA,
             importer.INDEX_FILE,
             importer.LATEST_MESSAGE_FILE,
+            importer.SITEMAP_FILE,
         )
         importer.NEWSLETTERS = root / "newsletters"
         importer.MEDIA = root / "media"
         importer.INDEX_FILE = importer.NEWSLETTERS / "index.json"
         importer.LATEST_MESSAGE_FILE = importer.NEWSLETTERS / "latest-message.json"
+        importer.SITEMAP_FILE = root / "sitemap.xml"
         importer.NEWSLETTERS.mkdir()
         importer.MEDIA.mkdir()
 
@@ -33,6 +35,7 @@ class NewsletterImportTests(unittest.TestCase):
             importer.MEDIA,
             importer.INDEX_FILE,
             importer.LATEST_MESSAGE_FILE,
+            importer.SITEMAP_FILE,
         ) = self.original
         self.temp.cleanup()
 
@@ -866,6 +869,30 @@ class NewsletterImportTests(unittest.TestCase):
         importer.rebuild_index()
         issues = importer.json.loads(importer.INDEX_FILE.read_text(encoding="utf-8"))
         self.assertEqual([issue["filename"] for issue in issues], [newer.name, older.name])
+
+    def test_rebuild_index_lists_newsletter_issues_in_sitemap(self):
+        older = importer.NEWSLETTERS / "2025-12-14-older.md"
+        newer = importer.NEWSLETTERS / "2025-12-21-newer.md"
+        older.write_text('---\ntitle: "Older"\ndate: "2025-12-14"\n---\n', encoding="utf-8")
+        newer.write_text('---\ntitle: "Newer"\ndate: "2025-12-21"\n---\n', encoding="utf-8")
+        importer.rebuild_index()
+        sitemap = importer.SITEMAP_FILE.read_text(encoding="utf-8")
+        self.assertIn("<loc>https://njcogchurch.org/</loc>", sitemap)
+        self.assertIn("<loc>https://njcogchurch.org/newsletter.html</loc>", sitemap)
+        self.assertIn(
+            f"<loc>https://njcogchurch.org/newsletter.html?issue={newer.name}</loc>",
+            sitemap,
+        )
+        self.assertIn(
+            f"<loc>https://njcogchurch.org/newsletter.html?issue={older.name}</loc>",
+            sitemap,
+        )
+        self.assertIn("<loc>https://njcogchurch.org/privacy.html</loc>", sitemap)
+        self.assertIn("<loc>https://njcogchurch.org/terms.html</loc>", sitemap)
+        self.assertLess(
+            sitemap.index(f"issue={newer.name}"),
+            sitemap.index(f"issue={older.name}"),
+        )
 
     def write_issue(self, filename, date, body):
         path = importer.NEWSLETTERS / filename

@@ -38,6 +38,8 @@ NEWSLETTERS = ROOT / "newsletters"
 MEDIA = ROOT / "media"
 INDEX_FILE = NEWSLETTERS / "index.json"
 LATEST_MESSAGE_FILE = NEWSLETTERS / "latest-message.json"
+SITEMAP_FILE = ROOT / "sitemap.xml"
+SITE_ORIGIN = "https://njcogchurch.org"
 
 NEWSLETTERS.mkdir(parents=True, exist_ok=True)
 MEDIA.mkdir(parents=True, exist_ok=True)
@@ -1663,6 +1665,40 @@ def write_latest_message(issues):
 # Rebuild newsletter archive
 # ==========================================
 
+def write_sitemap(issues):
+    """Keep sitemap.xml aligned with the public newsletter archive."""
+    urls = [
+        f"{SITE_ORIGIN}/",
+        f"{SITE_ORIGIN}/newsletter.html",
+    ]
+    for issue in issues:
+        filename = issue.get("filename") or ""
+        if not filename:
+            continue
+        urls.append(
+            f"{SITE_ORIGIN}/newsletter.html?issue={filename}"
+        )
+    urls.extend(
+        [
+            f"{SITE_ORIGIN}/privacy.html",
+            f"{SITE_ORIGIN}/terms.html",
+        ]
+    )
+
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ]
+    for url in urls:
+        lines.append("  <url>")
+        lines.append(f"    <loc>{html.escape(url, quote=True)}</loc>")
+        lines.append("  </url>")
+    lines.append("</urlset>")
+    lines.append("")
+
+    SITEMAP_FILE.write_text("\n".join(lines), encoding="utf-8")
+
+
 def rebuild_index():
     issues = []
 
@@ -1694,6 +1730,7 @@ def rebuild_index():
         encoding="utf-8",
     )
     write_latest_message(issues)
+    write_sitemap(issues)
 
     print(f"Archive contains {len(issues)} newsletter(s).")
 
