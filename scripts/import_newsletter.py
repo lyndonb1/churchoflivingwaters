@@ -30,6 +30,7 @@ IMAP_PORT = 993
 AUTHORIZED_SENDERS = {
     "moledaughtry@aol.com",
     "lyndonb1001@gmail.com",
+    "gbi4u@outlook.com",
 }
 
 ROOT = Path(__file__).resolve().parent.parent

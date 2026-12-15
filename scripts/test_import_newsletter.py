@@ -66,6 +66,15 @@ class NewsletterImportTests(unittest.TestCase):
         allowed, _, reason = importer.sender_check(message)
         self.assertTrue(allowed, reason)
 
+    def test_outlook_authorized_sender_is_accepted(self):
+        message, _ = self.message(
+            "gbi4u@outlook.com",
+            "mx.purelymail.com; spf=pass smtp.mailfrom=outlook.com; dkim=pass header.d=outlook.com; dmarc=pass header.from=outlook.com",
+        )
+        allowed, sender, reason = importer.sender_check(message)
+        self.assertTrue(allowed, reason)
+        self.assertEqual(sender, "gbi4u@outlook.com")
+
     def test_unauthorized_sender_is_rejected(self):
         message, _ = self.message(
             "stranger@example.com",
