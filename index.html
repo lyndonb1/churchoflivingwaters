@@ -65,7 +65,7 @@
     <!-- Navigation -->
     <header class="sticky top-0 z-30">
       <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <nav class="mt-4 flex items-center justify-between rounded-xl border border-white/10 bg-slate-900/40 px-3 py-3 backdrop-blur-md">
+        <nav class="relative mt-4 flex items-center justify-between rounded-xl border border-white/10 bg-slate-900/40 px-3 py-3 backdrop-blur-md">
           <div class="flex items-center gap-3">
             <div class="flex h-9 w-9 items-center justify-center rounded-md border border-white/10 bg-slate-900/50 text-sky-300">
               <span class="text-sm font-medium tracking-tight">NJ</span>
@@ -75,7 +75,10 @@
               <span class="text-xs text-slate-300/80">Church Without Walls</span>
             </div>
           </div>
-          <div class="hidden items-center gap-6 md:flex">
+          <button id="menu-toggle" type="button" aria-label="Menu" aria-controls="nav-links" aria-expanded="false" class="min-h-11 shrink-0 md:hidden inline-flex items-center gap-2 rounded-md border border-white/10 bg-slate-900/40 px-3 py-2 text-slate-200 hover:text-white hover:border-white/20 focus:outline-none focus:ring-2 focus:ring-sky-400/60">
+            <i data-lucide="menu" class="h-5 w-5"></i>
+          </button>
+          <div id="nav-links" class="absolute inset-x-0 top-full mt-2 hidden max-h-[65dvh] flex-col gap-1 overflow-y-auto rounded-xl bg-slate-900 p-3 shadow-xl [&>a]:min-h-11 [&>a]:flex [&>a]:items-center [&>a]:px-3 md:static md:mt-0 md:flex md:max-h-none md:flex-row md:items-center md:gap-6 md:overflow-visible md:bg-transparent md:p-0 md:shadow-none md:[&>a]:min-h-0 md:[&>a:not(.group)]:px-0">
             <a href="#sermons" class="text-sm text-slate-200 hover:text-white hover:underline underline-offset-4">Sermons</a>
             <a href="newsletter.html" class="text-sm text-slate-200 hover:text-white hover:underline underline-offset-4">Newsletter</a>
             <a href="#contact" class="text-sm text-slate-200 hover:text-white hover:underline underline-offset-4">Contact</a>
@@ -84,12 +87,10 @@
               Join on Zoom Sunday at 11 AM EST
             </a>
           </div>
-          <button class="md:hidden inline-flex items-center gap-2 rounded-md border border-white/10 bg-slate-900/40 px-3 py-2 text-slate-200 hover:text-white hover:border-white/20 focus:outline-none focus:ring-2 focus:ring-sky-400/60">
-            <i data-lucide="menu" class="h-5 w-5"></i>
-          </button>
         </nav>
       </div>
     </header>
+    <script src="nav.js"></script>
 
     <!-- Donate Button - Right side below header -->
     <div class="relative z-20">
@@ -154,7 +155,7 @@
       </div>
     </section>      
     <!-- Sermons -->
-    <section id="sermons" class="relative pb-12">
+    <section id="sermons" class="scroll-mt-32 "relative pb-12">
       <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div class="grid gap-6 md:grid-cols-3">
           <div id="latest-message" class="md:col-span-2 rounded-2xl border border-white/10 bg-slate-900/50 p-6 backdrop-blur">
@@ -226,7 +227,7 @@
     </section>
 
     <!-- Contact -->
-    <section id="contact" class="relative pt-12 pb-16">
+    <section id="contact" class="scroll-mt-32 "relative pt-12 pb-16">
       <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div class="grid gap-6 md:grid-cols-2">
           <div class="rounded-2xl border border-white/10 bg-slate-900/50 p-6 backdrop-blur">
