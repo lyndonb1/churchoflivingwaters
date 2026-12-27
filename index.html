@@ -48,6 +48,10 @@
     </script>
   <style>
       header nav { position: relative; }
+      .facebook-link { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: none; border-radius: 50%; }
+      .facebook-link:hover, .facebook-link:focus-visible { outline: 2px solid #7dd3fc; }
+      header .facebook-link { margin-left: 8px; }
+      header nav > div:first-child { margin-right: auto; }
       #mobile-menu { flex-shrink: 0; color: white; }
       #mobile-menu summary {
         display: flex; align-items: center; justify-content: center;
@@ -103,6 +107,12 @@
               Join on Zoom Sunday at 11 AM EST
             </a>
           </div>
+          <a class="facebook-link" href="https://www.facebook.com/profile.php?id=61598106122467" target="_blank" rel="noopener noreferrer" aria-label="New Jerusalem City of God Church on Facebook" title="Follow us on Facebook">
+              <svg aria-hidden="true" width="28" height="28" viewBox="0 0 32 32">
+                <circle cx="16" cy="16" r="16" fill="#0866ff"/>
+                <path fill="#fff" d="M18.5 31.8V20h4l.75-4.75H18.5V12c0-1.35.65-2.6 2.8-2.6h2.15V5.35A26 26 0 0 0 19.6 5c-4 0-6.1 2.4-6.1 6.5v3.75H9.4V20h4.1v11.8a16 16 0 0 0 5 0Z"/>
+              </svg>
+            </a>
           <details id="mobile-menu">
             <summary aria-label="Menu">
               <svg width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -330,10 +340,6 @@
                 <i data-lucide="video" class="h-4 w-4"></i>
                 Join on Zoom Sunday at 11 AM EST
               </a>
-              <a href="https://www.facebook.com/profile.php?id=61598106122467" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 rounded-md border border-white/15 bg-slate-900/40 px-4 py-2 text-sm font-medium text-slate-100 backdrop-blur transition hover:border-white/25 hover:bg-slate-900/60">
-                <i data-lucide="external-link" aria-hidden="true" class="h-4 w-4"></i>
-                Follow us on Facebook
-              </a>
             </div>
           </div>
         </div>
@@ -348,7 +354,12 @@
             &copy; <span id="year"></span> New Jerusalem City of God Church Without Walls. All rights reserved.
           </div>
           <div class="flex flex-wrap items-center justify-center gap-6 text-sm">
-            <a href="https://www.facebook.com/profile.php?id=61598106122467" target="_blank" rel="noopener noreferrer" class="text-sky-300 hover:text-white hover:underline underline-offset-4">Facebook</a>
+            <a class="facebook-link" href="https://www.facebook.com/profile.php?id=61598106122467" target="_blank" rel="noopener noreferrer" aria-label="New Jerusalem City of God Church on Facebook" title="Follow us on Facebook">
+              <svg aria-hidden="true" width="28" height="28" viewBox="0 0 32 32">
+                <circle cx="16" cy="16" r="16" fill="#0866ff"/>
+                <path fill="#fff" d="M18.5 31.8V20h4l.75-4.75H18.5V12c0-1.35.65-2.6 2.8-2.6h2.15V5.35A26 26 0 0 0 19.6 5c-4 0-6.1 2.4-6.1 6.5v3.75H9.4V20h4.1v11.8a16 16 0 0 0 5 0Z"/>
+              </svg>
+            </a>
             <a href="privacy.html" class="text-slate-400 hover:text-white hover:underline underline-offset-4">Privacy Policy</a>
             <a href="terms.html" class="text-slate-400 hover:text-white hover:underline underline-offset-4">Terms of Use</a>
             <a href="#contact" class="text-slate-400 hover:text-white hover:underline underline-offset-4">Contact</a>
