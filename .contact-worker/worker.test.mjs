@@ -36,6 +36,12 @@ test('only verified contact submissions reach the configured mailbox', async t =
   assert.equal(sent.length,1);
   assert.equal(sent[0].to,'jesus@njcogchurch.org');
   assert.equal(sent[0].replyTo,fields.email);
+  result.success = false;
+  result['error-codes'] = ['timeout-or-duplicate'];
+  assert.equal(await submit({to:'other@example.org'}),403);
+  assert.equal(sent.length,1);
+  result.success = true;
+  delete result['error-codes'];
   env.EMAIL.send = () => {throw Error()};
   assert.equal(await submit(),502);
   delete env.TURNSTILE_SECRET;

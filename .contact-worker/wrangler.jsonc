@@ -17,5 +17,8 @@
         "jesus@njcogchurch.org"
       ]
     }
-  ]
+  ],
+  "vars": {
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAHDmkUWezFRybFpw"
+  }
 }
