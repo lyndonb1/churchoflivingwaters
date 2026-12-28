@@ -69,6 +69,10 @@
       #mobile-menu a { display: flex; align-items: center; min-height: 44px; padding: 8px 12px; }
       #mobile-menu a:not(.group) { color: white; }
       @media (min-width: 768px) { #mobile-menu { display: none; } }
+      @media (max-width: 540px) {
+        header nav { flex-wrap: wrap; }
+        header nav > div:first-child { width: 100%; justify-content: center; margin-bottom: 4px; }
+      }
     </style>
   </head>
   <body class="antialiased selection:bg-sky-300/30 selection:text-sky-100 bg-slate-950 text-white" style="font-family: 'Georgia', serif, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;">
@@ -118,6 +122,14 @@
             <svg aria-hidden="true" width="30" height="22" viewBox="0 0 30 22">
               <rect x="0" y="1" width="30" height="20" rx="5" fill="#ff0033"/>
               <path d="M12 6.5v9l8-4.5z" fill="white"/>
+            </svg>
+          </a>
+          <a class="social-link" href="https://www.instagram.com/njcogchurch/" target="_blank" rel="noopener noreferrer" aria-label="New Jerusalem City of God Church on Instagram" title="Visit our Instagram">
+            <svg aria-hidden="true" width="27" height="27" viewBox="0 0 28 28">
+              <defs><linearGradient id="igGradient1" x1="0" y1="1" x2=".7" y2="0"><stop stop-color="#ffcf54"/><stop offset=".5" stop-color="#ed2064"/><stop offset="1" stop-color="#863ae0"/></linearGradient></defs>
+              <rect width="28" height="28" rx="7" fill="url(#igGradient1)"/>
+              <g fill="none" stroke="white" stroke-width="2"><rect x="5" y="5" width="18" height="18" rx="5"/><circle cx="14" cy="14" r="4.5"/></g>
+              <circle cx="19.6" cy="8.5" r="1.3" fill="white"/>
             </svg>
           </a>
           <details id="mobile-menu">
@@ -371,6 +383,14 @@
               <svg aria-hidden="true" width="30" height="22" viewBox="0 0 30 22">
                 <rect x="0" y="1" width="30" height="20" rx="5" fill="#ff0033"/>
                 <path d="M12 6.5v9l8-4.5z" fill="white"/>
+              </svg>
+            </a>
+            <a class="social-link" href="https://www.instagram.com/njcogchurch/" target="_blank" rel="noopener noreferrer" aria-label="New Jerusalem City of God Church on Instagram" title="Visit our Instagram">
+              <svg aria-hidden="true" width="27" height="27" viewBox="0 0 28 28">
+                <defs><linearGradient id="igGradient2" x1="0" y1="1" x2=".7" y2="0"><stop stop-color="#ffcf54"/><stop offset=".5" stop-color="#ed2064"/><stop offset="1" stop-color="#863ae0"/></linearGradient></defs>
+                <rect width="28" height="28" rx="7" fill="url(#igGradient2)"/>
+                <g fill="none" stroke="white" stroke-width="2"><rect x="5" y="5" width="18" height="18" rx="5"/><circle cx="14" cy="14" r="4.5"/></g>
+                <circle cx="19.6" cy="8.5" r="1.3" fill="white"/>
               </svg>
             </a>
             <a href="privacy.html" class="text-slate-400 hover:text-white hover:underline underline-offset-4">Privacy Policy</a>
