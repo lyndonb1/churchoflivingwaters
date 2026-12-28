@@ -1,5 +1,6 @@
 .new-here { position: relative; font-size: 14px; color: #e2e8f0; }
-.new-here > summary { cursor: pointer; list-style: none; white-space: nowrap; }
+.new-here > summary { display: block; cursor: pointer; list-style: none; white-space: nowrap; }
+.new-here > summary::marker, .new-here > summary::after { content: none; }
 .new-here > summary::-webkit-details-marker { display: none; }
 .new-here[open] > summary, .new-here [aria-current], .new-here a:hover,
 .new-here a:focus-visible, .visitor a:not(.group), .visitor article b { color: #7dd3fc; }
