@@ -54,6 +54,7 @@
       #mobile-menu a:not(.group) { color: white; }
       @media (min-width: 768px) { #mobile-menu { display: none; } }
     </style>
+    <link rel="stylesheet" href="/new-here.css">
   </head>
   <body class="antialiased selection:bg-sky-300/30 selection:text-sky-100 bg-slate-950 text-white" style="font-family: 'Georgia', serif, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;">
     <!-- Background video (waterfall) -->
@@ -81,6 +82,14 @@
           </div>
           <div class="hidden items-center gap-6 md:flex">
             <a href="index.html" class="text-sm text-slate-200 hover:text-white hover:underline underline-offset-4">Home</a>
+            <details class="new-here">
+              <summary>New Here?</summary>
+              <div>
+                <a href="/zoom-worship/">What to Expect<small>Your first Sunday on Zoom</small></a>
+                <a href="/homebound-worship/">Worship From Home<small>For seniors and caregivers</small></a>
+                <a href="/online-fellowship/">Christian Fellowship<small>Get to know the church</small></a>
+              </div>
+            </details>
             <a href="index.html#sermons" class="text-sm text-slate-200 hover:text-white hover:underline underline-offset-4">Sermons</a>
             <a href="newsletter.html" class="text-sm text-slate-200 hover:text-white hover:underline underline-offset-4">Newsletter</a>
             <a href="index.html#contact" class="text-sm text-slate-200 hover:text-white hover:underline underline-offset-4">Contact</a>
@@ -97,6 +106,14 @@
             </summary>
             <div>
               <a href="index.html" class="text-sm text-slate-200 hover:text-white hover:underline underline-offset-4">Home</a>
+              <details class="new-here">
+                <summary>New Here?</summary>
+                <div>
+                  <a href="/zoom-worship/">What to Expect<small>Your first Sunday on Zoom</small></a>
+                  <a href="/homebound-worship/">Worship From Home<small>For seniors and caregivers</small></a>
+                  <a href="/online-fellowship/">Christian Fellowship<small>Get to know the church</small></a>
+                </div>
+              </details>
               <a href="index.html#sermons" class="text-sm text-slate-200 hover:text-white hover:underline underline-offset-4">Sermons</a>
               <a href="newsletter.html" class="text-sm text-slate-200 hover:text-white hover:underline underline-offset-4">Newsletter</a>
               <a href="index.html#contact" class="text-sm text-slate-200 hover:text-white hover:underline underline-offset-4">Contact</a>
@@ -112,6 +129,20 @@
     <script>
       (() => {
         const menu = document.getElementById('mobile-menu');
+        for (const dropdown of document.querySelectorAll('.new-here')) {
+          function closeOutside(event) {
+            if (!dropdown.contains(event.target)) dropdown.open = false;
+          }
+          document.addEventListener('click', closeOutside);
+          document.addEventListener('focusin', closeOutside);
+          dropdown.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && dropdown.open) {
+              event.stopPropagation();
+              dropdown.open = false;
+              dropdown.querySelector('summary').focus();
+            }
+          });
+        }
         function dismiss(event) {
           if (!menu.contains(event.target) || (event.type === 'click' && event.target.closest('a'))) menu.open = false;
         }

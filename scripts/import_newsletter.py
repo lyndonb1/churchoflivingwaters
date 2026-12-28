@@ -1669,6 +1669,9 @@ def write_sitemap(issues):
     """Keep sitemap.xml aligned with the public newsletter archive."""
     urls = [
         f"{SITE_ORIGIN}/",
+        f"{SITE_ORIGIN}/zoom-worship/",
+        f"{SITE_ORIGIN}/homebound-worship/",
+        f"{SITE_ORIGIN}/online-fellowship/",
         f"{SITE_ORIGIN}/newsletter.html",
     ]
     for issue in issues:

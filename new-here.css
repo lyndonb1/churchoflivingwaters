@@ -1,0 +1,35 @@
+.new-here { position: relative; font-size: 14px; color: #e2e8f0; }
+.new-here > summary { cursor: pointer; list-style: none; white-space: nowrap; }
+.new-here > summary::-webkit-details-marker { display: none; }
+.new-here > summary::after { content: "⌄"; margin-left: 6px; }
+.new-here[open] > summary, .new-here [aria-current], .new-here a:hover,
+.new-here a:focus-visible, .visitor a:not(.group), .visitor article b { color: #7dd3fc; }
+.new-here > div {
+  position: absolute; top: calc(100% + 16px); left: -16px; z-index: 60;
+  width: 251px; padding: 5px; background: #0c192df7;
+  border: 1px solid #ffffff30; box-shadow: 0 15px 32px #0005; border-radius: 10px;
+}
+.new-here a { display: block; padding: 10px 13px; font-size: 16px; border-radius: 6px; }
+.new-here a:hover, .new-here a:focus-visible { background: #38bdf81a; }
+.new-here a + a { border-top: 1px solid #ffffff18; }
+.new-here small { display: block; color: #cbd5e1; font-size: 13px; }
+#mobile-menu .new-here summary {
+  width: 100%; justify-content: flex-start; padding: 8px 12px;
+  border: none; background: transparent;
+}
+#mobile-menu .new-here > div { position: static; width: 100%; box-shadow: none; }
+#mobile-menu .new-here a { display: block; }
+@media (min-width: 768px) and (max-width: 1130px) {
+  header nav > .hidden.md\:flex { display: none; }
+  header nav #mobile-menu { display: block; }
+}
+.visitor { font-size: 17px; line-height: 1.55; }
+.visitor p, .visitor article, .visitor details {
+  background: #0f172a99; border: 1px solid #ffffff25; border-radius: 9px;
+  padding: 16px; color: #e2e8f0;
+}
+.visitor p, .visitor details { margin: 14px 0; }
+.visitor article { padding: 22px; }
+.visitor h2 { font-size: 24px; font-weight: bold; margin-bottom: 8px; color: white; }
+.visitor summary { cursor: pointer; color: white; }
+.visitor a:not(.group):hover { text-decoration: underline; }
